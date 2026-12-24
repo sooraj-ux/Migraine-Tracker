@@ -40,18 +40,24 @@ def _observe_user(w: pd.DataFrame, o: ObsParams, rng) -> pd.DataFrame:
     prodrome = w["prodrome"].to_numpy()
 
     # ---- (a) early treatment --------------------------------------------------
+    # Two moments to treat a real attack: during the prodrome (no pain yet), or once
+    # mild pain has started. A false alarm is always "symptoms only, no pain".
     early_treated = np.zeros(n, dtype=int)
     aborted = np.zeros(n, dtype=int)
+    pain_started = np.zeros(n, dtype=int)   # answer to "had the pain started?"
     if o.early_treatment:
         for t in range(1, n):
-            if onset[t] and prodrome[t - 1] and rng.random() < o.p_treat_if_prodrome:
-                early_treated[t] = 1
-                if rng.random() < o.p_abort:
+            if onset[t]:
+                if prodrome[t - 1] and rng.random() < o.p_treat_if_prodrome:
+                    early_treated[t] = 1                     # prodrome only
+                elif rng.random() < o.p_treat_mild_pain:
+                    early_treated[t] = 1
+                    pain_started[t] = 1                      # mild pain
+                if early_treated[t] and rng.random() < o.p_abort:
                     aborted[t] = 1
                     if t + 1 < n:
                         recur[t + 1] = 0  # an aborted attack does not come back
-            elif (not onset[t]) and recur[t] == 0 and symptoms[t - 1] >= 2 \
-                    and rng.random() < o.p_false_alarm_treat:
+            elif recur[t] == 0 and symptoms[t - 1] >= 2 and rng.random() < o.p_false_alarm_treat:
                 # Treated on symptoms that were not going to become an attack.
                 early_treated[t] = 1
                 aborted[t] = 1
@@ -62,7 +68,8 @@ def _observe_user(w: pd.DataFrame, o: ObsParams, rng) -> pd.DataFrame:
         eta = (o.checkin_logit_base
                + o.checkin_logit_per_symptom * symptoms
                + o.checkin_logit_per_stress * (w["stress"].to_numpy() - 5)
-               + o.checkin_logit_headache * headache)
+               + o.checkin_logit_headache * headache
+               + o.checkin_logit_spell * w["spell"].to_numpy())   # unseen by the app
         checkin = rng.random(n) < expit(eta)
         p_log = np.where(checkin, o.p_attack_logged_with_checkin, o.p_attack_logged_without_checkin)
         logged = rng.random(n) < p_log
@@ -87,6 +94,7 @@ def _observe_user(w: pd.DataFrame, o: ObsParams, rng) -> pd.DataFrame:
     out["aborted_logged"] = aborted_logged
     out["early_treated"] = early_treated
     out["aborted_true"] = aborted
+    out["pain_started_logged"] = pain_started * ((aborted_logged == 1) | (headache_logged == 1))
 
     # ---- (c) symptoms ticked after the attack had started ----------------------
     retro = np.zeros(n)

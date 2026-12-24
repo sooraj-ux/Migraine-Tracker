@@ -1,195 +1,231 @@
-"""Design doc v2, section 6: does the naive model get fooled, and do the v2 rules fix it?
+"""Simulation v2.1: test the data rules over many random seeds.
 
 Usage:
-    python run_experiment.py                 # 200 people x 1 year, all scenarios
-    python run_experiment.py --users 60      # quicker
+    python run_experiment.py                  # 20 seeds x 200 people x 1 year
+    python run_experiment.py --seeds 4        # quicker look
+    python run_experiment.py --workers 1      # if memory is tight
 
 Writes to results/:
-    coefficients.csv     every fitted trigger effect, per scenario and pipeline
-    prediction.csv       per-person AUC / Brier Skill Score, per scenario
-    coefficients_all.png truth vs oracle vs naive vs v2, everything switched on
-    summary.md           the tables in readable form
+    coefficients_by_seed.csv   every fitted effect, per seed / scenario / pipeline
+    predictions_by_seed.csv    per-person AUC, Brier skill, calibration per seed
+    info_by_seed.csv           check-in rate, false-alarm counts per seed
+    summary.md                 the aggregated tables (read this first)
+    c1_labelling.png           the four C-1 labelling options vs false-alarm rate
 """
 
 import argparse
+from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from migsim.features import build
-from migsim.model import (TRIGGER_COLS, add_logging_weights, expit, fit_logit, model_columns,
-                          per_person_scores)
-from migsim.observe import observe
-from migsim.params import SCENARIOS, ObsParams, WorldParams
-from migsim.world import simulate_world
+from migsim.experiment import EFFECTS, run_seed, true_values
+from migsim.features import LABELS
+from migsim.params import SCENARIO_SPECS, SCENARIOS
 
-KEY_EFFECTS = TRIGGER_COLS + ["symptoms"]
-
-
-def true_values(p: WorldParams) -> dict:
-    t = {"Z_" + k: b for k, (b, _) in p.triggers.items()}
-    t["drop_x_poor_sleep"] = p.beta_drop_x_poor_sleep
-    t["cycle_next"] = p.gamma_cycle
-    return t
+NAMES = {"Z_letdown": "Stress let-down", "Z_awakenings": "Night awakenings",
+         "Z_sleep_dev": "Sleep deviation", "Z_alcohol": "Alcohol",
+         "Z_pressure_drop": "Pressure drop", "drop_x_poor_sleep": "Drop x poor sleep",
+         "cycle_next": "Menstrual window", "symptoms": "Premonitory symptoms"}
+TRIGGERS_ONLY = [e for e in EFFECTS if e != "symptoms"]
 
 
-def coefficient_rows(tables, scenario):
-    """Trigger effects without symptoms, plus the symptom effect from the full model.
+def _job(args):
+    return run_seed(*args)
 
-    Why two fits: symptoms are *caused by* the coming attack. Putting them in the
-    same regression as the triggers soaks up part of the triggers' effect, so the
-    trigger report must come from a model without symptoms (see summary.md).
+
+def aggregate_coefs(coefs: pd.DataFrame):
+    """Bias and 90%-interval coverage against the oracle's average (the target).
+
+    The target for each effect is the oracle's estimate averaged over all seeds:
+    what this working model recovers from perfect data. Comparing with it (not the
+    raw truth) removes the parts no recording rule can fix, such as the noise in
+    estimating "usual sleep".
     """
+    truth = true_values()
+    orc = coefs[coefs["pipeline"] == "oracle"]
+    target = orc.groupby(["world", "effect"])["estimate"].mean()
     rows = []
-    for mode, tab in tables.items():
-        trig = fit_logit(tab, model_columns(mode, with_symptoms=False)).coef_table()
-        full = fit_logit(tab, model_columns(mode, with_symptoms=True)).coef_table()
-        for name in TRIGGER_COLS:
-            rows.append(dict(scenario=scenario, pipeline=mode, effect=name,
-                             **trig.loc[name].to_dict()))
-        rows.append(dict(scenario=scenario, pipeline=mode, effect="symptoms",
-                         **full.loc["symptoms"].to_dict()))
-        rows.append(dict(scenario=scenario, pipeline=mode, effect="Z_letdown|with_symptoms",
-                         **full.loc["Z_letdown"].to_dict()))
-    return rows
+    for (sc, world, pl, eff), g in coefs.groupby(["scenario", "world", "pipeline", "effect"]):
+        tgt = target.loc[(world, eff)]
+        tr = truth.get(eff, np.nan)
+        rows.append(dict(scenario=sc, world=world, pipeline=pl, effect=eff,
+                         mean=g["estimate"].mean(), sd=g["estimate"].std(), target=tgt,
+                         bias=g["estimate"].mean() - tgt,
+                         rmse=np.sqrt(((g["estimate"] - tgt) ** 2).mean()),
+                         cover_target=((g["lo90"] <= tgt) & (tgt <= g["hi90"])).mean(),
+                         cover_truth=((g["lo90"] <= tr) & (tr <= g["hi90"])).mean() if tr == tr else np.nan,
+                         truth=tr, n_seeds=len(g)))
+    return pd.DataFrame(rows)
 
 
-def prediction_rows(tables, scenario, train_days):
-    """Forward-in-time scoring against the TRUE outcome (aborted attacks included).
-
-    Every model is fed only what existed at the evening cutoff: back-filled
-    symptoms are swapped for the count that had been entered by then. The one
-    exception, ``p_naive_leaky``, shows what you'd wrongly conclude if you let the
-    back-filled entries into the test set.
-    """
-    v2, naive, oracle = tables["v2"], tables["naive"], tables["oracle"]
-    v2 = add_logging_weights(v2, v2["day"] < train_days)   # weights from training days only
-
-    # Score real risk days on which the person checked in (every model has data).
-    ev_mask = (v2["day"] >= train_days) & (v2["truth_eligible"] == 1) & (v2["checkin_today"] == 1)
-    ev = v2.loc[ev_mask, ["user", "day", "truth_y"]].copy()
-
-    def add(name, table, cols, leak_free=True):
-        m = fit_logit(table, cols, table["day"] < train_days)
-        rows = ev[["user", "day"]].merge(table, on=["user", "day"], how="left")
-        if leak_free and "symptoms" in cols:
-            rows["symptoms"] = rows["symptoms_at_cutoff"]
-        ok = ev["user"].isin(m.users).to_numpy()
-        pred = np.full(len(ev), np.nan)
-        pred[ok] = expit(m.predict_logit(rows[ok]))
-        ev[name] = pred
-
-    add("p_base_rate", v2, model_columns("v2", False, base_only=True))
-    add("p_recency", v2, model_columns("v2", False, recency_only=True))
-    add("p_naive", naive, model_columns("naive", True))
-    add("p_naive_leaky", naive, model_columns("naive", True), leak_free=False)
-    add("p_v2", v2, model_columns("v2", True))
-    add("p_oracle", oracle, model_columns("oracle", True))
-    ev = ev.dropna()
-    models = ["p_base_rate", "p_recency", "p_naive", "p_naive_leaky", "p_v2", "p_oracle"]
-    scores = per_person_scores(ev, models, base_col="p_base_rate")
-    scores["mean_pred"] = pd.Series({c: float(ev[c].mean()) for c in models})
-    scores["true_rate"] = float(ev["truth_y"].mean())
-    scores.insert(0, "scenario", scenario)
-    return scores.reset_index(names="model")
+def aggregate_preds(preds: pd.DataFrame):
+    cols = ["median_auc", "median_bss", "calib_ratio", "true_rate"]
+    g = preds.groupby(["scenario", "subset", "model"])[cols]
+    out = g.mean().add_suffix("_mean").join(g.std().add_suffix("_sd"))
+    return out.reset_index()
 
 
-def plot_coefficients(coefs: pd.DataFrame, truth: dict, path: Path):
+def plot_labelling(agg: pd.DataFrame, preds_agg: pd.DataFrame, path: Path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    sub = coefs[coefs["scenario"] == "all"]
-    effects = KEY_EFFECTS
-    labels = {"Z_letdown": "stress let-down", "Z_awakenings": "night awakenings",
-              "Z_sleep_dev": "sleep deviation", "Z_alcohol": "alcohol",
-              "Z_pressure_drop": "pressure drop", "drop_x_poor_sleep": "drop x poor sleep",
-              "cycle_next": "menstrual window", "symptoms": "premonitory symptoms"}
-    style = {"oracle": ("#4a4a4a", "o"), "naive": ("#c8553d", "s"), "v2": ("#2a7f62", "D")}
-    fig, ax = plt.subplots(figsize=(7.5, 5.8))
-    for j, (mode, (col, mk)) in enumerate(style.items()):
-        s = sub[sub["pipeline"] == mode].set_index("effect").loc[effects]
-        yy = np.arange(len(effects)) + (j - 1) * 0.22
-        ax.errorbar(s["estimate"], yy, xerr=[s["estimate"] - s["lo90"], s["hi90"] - s["estimate"]],
-                    fmt=mk, color=col, ms=5, capsize=2, lw=1, label=mode)
-    for i, e in enumerate(effects):
-        if e in truth:
-            ax.plot([truth[e]] * 2, [i - 0.4, i + 0.4], color="black", lw=2)
-    ax.axvline(0, color="#bbbbbb", lw=0.8)
-    ax.set_yticks(range(len(effects)), [labels[e] for e in effects])
-    ax.invert_yaxis()
-    ax.set_xlabel("log-odds effect on tomorrow's attack (90% CI)   |  black bar = truth")
-    ax.set_title("All three recording problems switched on\n"
-                 "(symptoms have no true slope; the oracle is the target)", fontsize=10)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=3, frameon=False)
+    fa = {"early_fa05": 5, "early_fa15": 15, "early_fa25": 25}
+    shade = {"a": "#9aa0a6", "b": "#5f6368", "c": "#1a73e8", "d": "#7baaf7"}
+    marks = {"a": "o", "b": "s", "c": "D", "d": "^"}
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.6))
+    panels = [("symptoms", "Symptom effect (log-odds)"), ("cycle_next", "Menstrual-window effect"),
+              ("calib", "Predicted / true attacks, all days")]
+    for ax, (key, title) in zip(axes, panels):
+        for L in LABELS:
+            xs, ys = [], []
+            for sc, x in fa.items():
+                if key == "calib":
+                    r = preds_agg[(preds_agg.scenario == sc) & (preds_agg.subset == "all days")
+                                  & (preds_agg.model == f"v2{L}")]
+                    y = r["calib_ratio_mean"].iloc[0]
+                else:
+                    y = agg[(agg.scenario == sc) & (agg.pipeline == f"v2{L}") & (agg.effect == key)]["mean"].iloc[0]
+                xs.append(x)
+                ys.append(y)
+            ax.plot(xs, ys, marker=marks[L], color=shade[L], label=f"({L})")
+        if key == "calib":
+            ref = preds_agg[(preds_agg.scenario == "early_fa15") & (preds_agg.subset == "all days")
+                            & (preds_agg.model == "oracle")]["calib_ratio_mean"].iloc[0]
+        else:
+            ref = agg[(agg.pipeline == "oracle") & (agg.effect == key) & (agg.world == "base")]["target"].iloc[0]
+        ax.axhline(ref, color="black", lw=1.2, ls="--")
+        ax.text(25.4, ref, "oracle", va="center", fontsize=8)
+        ax.set_xticks([5, 15, 25], ["5%", "15%", "25%"])
+        ax.set_xlabel("False-alarm treatment rate")
+        ax.set_title(title, fontsize=10)
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].legend(frameon=False, fontsize=8, title="C-1 option", title_fontsize=8)
+    fig.suptitle("C-1 labelling options, mean of all seeds (a = attack, b = no attack, "
+                 "c = left out, d = half weight)", fontsize=10)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
 
 
-def write_summary(coefs, preds, truth, path: Path, args):
-    lines = [f"# Simulation results\n",
-             f"{args.users} simulated people x {args.days} days, seed {args.seed}. "
-             f"Trained on days < {args.train_days}, tested on the rest.\n",
-             "## Trigger effects (log-odds), estimate [90% CI]\n"]
+def fmt_pm(m, s, nd=2):
+    return f"{m:.{nd}f} \u00b1 {s:.{nd}f}"
+
+
+def write_summary(agg, pagg, info, args, path: Path):
+    L = []
+    L.append("# Simulation v2.1 results\n")
+    L.append(f"{args.seeds} seeds \u00d7 {args.users} simulated people \u00d7 {args.days} days. "
+             f"Prediction: trained on days < {args.train_days}, scored on the rest, on EVERY risk day. "
+             "Numbers are means over seeds; \u00b1 is the spread (sd) between seeds.\n")
+
+    L.append("## 1. Are the 90% intervals honest? (oracle, perfect data)\n")
+    L.append("Share of seeds whose 90% interval covers the oracle's own average. About 0.90 is honest.\n")
+    L.append("| Effect | Base world | Hidden-spell world |\n|---|---|---|")
+    orc = agg[agg.pipeline == "oracle"]
+    for e in EFFECTS:
+        b = orc[(orc.effect == e) & (orc.world == "base")]["cover_target"]
+        s = orc[(orc.effect == e) & (orc.world == "spells")]["cover_target"]
+        L.append(f"| {NAMES[e]} | {b.iloc[0]:.2f} | {s.iloc[0] if len(s) else float('nan'):.2f} |")
+    L.append("")
+
+    L.append("## 2. C-1: how to label prodrome-only early treatment\n")
+    L.append("| False-alarm rate | Share of prodrome-only treatments that were real attacks |\n|---|---|")
+    for sc in ["early_fa05", "early_fa15", "early_fa25"]:
+        L.append(f"| {sc[-2:]}% | {info.loc[sc, 'ponly_true_attack_share']:.2f} |")
+    L.append("")
+    L.append("Bias = mean estimate \u2212 oracle target. 'Mean |bias|, triggers' averages the 7 trigger effects.\n")
+    L.append("| Scenario | Option | Symptom bias | Menstrual-window bias | Mean \\|bias\\|, triggers | Trigger coverage | Calibration (all days) | Brier skill (all days) |")
+    L.append("|---|---|---|---|---|---|---|---|")
+    for sc in ["early_fa05", "early_fa15", "early_fa25", "all"]:
+        for lab in LABELS:
+            pl = f"v2{lab}"
+            a = agg[(agg.scenario == sc) & (agg.pipeline == pl)].set_index("effect")
+            p = pagg[(pagg.scenario == sc) & (pagg.subset == "all days") & (pagg.model == pl)].iloc[0]
+            L.append(f"| {sc} | ({lab}) | {a.loc['symptoms','bias']:+.2f} | {a.loc['cycle_next','bias']:+.2f} | "
+                     f"{a.loc[TRIGGERS_ONLY,'bias'].abs().mean():.3f} | {a.loc[TRIGGERS_ONLY,'cover_target'].mean():.2f} | "
+                     f"{fmt_pm(p.calib_ratio_mean, p.calib_ratio_sd)} | {fmt_pm(p.median_bss_mean, p.median_bss_sd, 3)} |")
+        o = pagg[(pagg.scenario == sc) & (pagg.subset == "all days") & (pagg.model == "oracle")].iloc[0]
+        L.append(f"| {sc} | oracle | 0 | 0 | 0 | \u2013 | {fmt_pm(o.calib_ratio_mean, o.calib_ratio_sd)} | {fmt_pm(o.median_bss_mean, o.median_bss_sd, 3)} |")
+    L.append("")
+
+    L.append("## 3. Trigger effects by scenario (mean estimate; bias vs oracle target; 90% coverage of target)\n")
     for sc in SCENARIOS:
-        sub = coefs[coefs["scenario"] == sc]
-        lines.append(f"### Scenario: {sc}\n")
-        lines.append("| effect | truth | oracle | naive | v2 |\n|---|---|---|---|---|")
-        for e in KEY_EFFECTS + ["Z_letdown|with_symptoms"]:
+        L.append(f"### {sc}\n")
+        L.append("| Effect | Truth | Oracle target | Naive | v2 (c) | v2 (d) |\n|---|---|---|---|---|---|")
+        a = agg[agg.scenario == sc]
+        for e in EFFECTS:
             cells = []
-            for mode in ["oracle", "naive", "v2"]:
-                r = sub[(sub["pipeline"] == mode) & (sub["effect"] == e)].iloc[0]
-                cells.append(f"{r.estimate:+.2f} [{r.lo90:+.2f}, {r.hi90:+.2f}]")
-            tv = f"{truth[e]:+.2f}" if e in truth else "-"
-            lines.append(f"| {e} | {tv} | " + " | ".join(cells) + " |")
-        lines.append("")
-    lines.append("## Prediction (per person, forward in time, scored against the true outcome)\n")
-    lines.append(preds.to_markdown(index=False, floatfmt=".3f"))
-    path.write_text("\n".join(lines) + "\n")
+            for pl in ["naive", "v2c", "v2d"]:
+                r = a[(a.pipeline == pl) & (a.effect == e)].iloc[0]
+                cells.append(f"{r['mean']:.2f} ({r.bias:+.2f}; {r.cover_target:.2f})")
+            r0 = a[a.effect == e].iloc[0]
+            tv = f"{r0.truth:.2f}" if r0.truth == r0.truth else "\u2013"
+            L.append(f"| {NAMES[e]} | {tv} | {r0.target:.2f} | " + " | ".join(cells) + " |")
+        L.append("")
+
+    L.append("## 4. Prediction on every day, check-in days and skipped days\n")
+    L.append("Median per-person AUC / Brier skill vs base rate / calibration (predicted \u00f7 true). Means over seeds.\n")
+    show = ["base_rate", "recency", "passive", "naive", "v2c", "v2d", "v2d_hybrid", "oracle"]
+    for sc in SCENARIOS:
+        L.append(f"### {sc} (check-in rate {info.loc[sc, 'checkin_rate']:.0%})\n")
+        L.append("| Model | All days | Check-in days | Skipped days |\n|---|---|---|---|")
+        for m in show:
+            cells = []
+            for sub in ["all days", "check-in days", "skipped days"]:
+                r = pagg[(pagg.scenario == sc) & (pagg.subset == sub) & (pagg.model == m)]
+                cells.append("\u2013" if r.empty else
+                             f"{r.median_auc_mean.iloc[0]:.3f} / {r.median_bss_mean.iloc[0]:.3f} / {r.calib_ratio_mean.iloc[0]:.2f}")
+            L.append(f"| {m} | " + " | ".join(cells) + " |")
+        L.append("")
+    path.write_text("\n".join(L) + "\n")
 
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--users", type=int, default=200)
     ap.add_argument("--days", type=int, default=365)
     ap.add_argument("--train-days", type=int, default=240)
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--scenarios", nargs="*", default=SCENARIOS)
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--out", default="results")
+    ap.add_argument("--summarise-only", action="store_true",
+                    help="rebuild summary.md and the plot from the saved *_by_seed.csv files")
     args = ap.parse_args()
 
     out = Path(args.out)
     out.mkdir(exist_ok=True)
-    wp = WorldParams(n_users=args.users, n_days=args.days)
-    truth = true_values(wp)
-    world = simulate_world(wp, seed=args.seed)
-    print(f"world: {world.onset.sum()} attacks, "
-          f"{world.onset.sum() / args.users / (args.days / 30.4):.1f} per person-month")
+    if args.summarise_only:
+        summarise(pd.read_csv(out / "coefficients_by_seed.csv"), pd.read_csv(out / "predictions_by_seed.csv"),
+                  pd.read_csv(out / "info_by_seed.csv"), args, out)
+        return
+    jobs = [(s, args.users, args.days, args.train_days) for s in range(args.seeds)]
+    coef_rows, pred_rows, info_rows = [], [], []
+    with Pool(args.workers) as pool:
+        for i, (c, p, inf) in enumerate(pool.imap_unordered(_job, jobs), 1):
+            coef_rows += c
+            pred_rows += p
+            info_rows += inf
+            print(f"seed done ({i}/{args.seeds})", flush=True)
 
-    coef_rows, pred_frames = [], []
-    for sc in args.scenarios:
-        obs = observe(world, ObsParams.scenario(sc), seed=args.seed + 1)
-        tables = {m: build(obs, m, wp) for m in ("oracle", "naive", "v2")}
-        coef_rows += coefficient_rows({**tables, "v2": add_logging_weights(tables["v2"])}, sc)
-        pred_frames.append(prediction_rows(tables, sc, args.train_days))
-        print(f"done: {sc}  (check-in rate {obs.checkin.mean():.0%})")
+    coefs, preds, info = pd.DataFrame(coef_rows), pd.DataFrame(pred_rows), pd.DataFrame(info_rows)
+    coefs.to_csv(out / "coefficients_by_seed.csv", index=False)
+    preds.to_csv(out / "predictions_by_seed.csv", index=False)
+    info.to_csv(out / "info_by_seed.csv", index=False)
+    summarise(coefs, preds, info, args, out)
 
-    coefs = pd.DataFrame(coef_rows)
-    preds = pd.concat(pred_frames, ignore_index=True)
-    coefs.to_csv(out / "coefficients.csv", index=False)
-    preds.to_csv(out / "prediction.csv", index=False)
-    if "all" in args.scenarios:
-        plot_coefficients(coefs, truth, out / "coefficients_all.png")
-    if set(args.scenarios) == set(SCENARIOS):
-        write_summary(coefs, preds, truth, out / "summary.md", args)
 
-    with pd.option_context("display.width", 160, "display.max_columns", 20):
-        piv = coefs[coefs.effect.isin(KEY_EFFECTS)].pivot_table(
-            index=["scenario", "effect"], columns="pipeline", values="estimate", sort=False)
-        piv["truth"] = [truth.get(e, np.nan) for _, e in piv.index]
-        print(piv.round(2))
-        print(preds.round(3))
+def summarise(coefs, preds, info, args, out):
+    args.seeds = coefs["seed"].nunique()
+    agg = aggregate_coefs(coefs)
+    pagg = aggregate_preds(preds)
+    info_mean = info.drop(columns=["seed", "world"]).groupby("scenario").mean()
+    agg.to_csv(out / "coefficients_summary.csv", index=False)
+    pagg.to_csv(out / "predictions_summary.csv", index=False)
+    write_summary(agg, pagg, info_mean, args, out / "summary.md")
+    plot_labelling(agg, pagg, out / "c1_labelling.png")
+    print((out / "summary.md").read_text())
 
 
 if __name__ == "__main__":

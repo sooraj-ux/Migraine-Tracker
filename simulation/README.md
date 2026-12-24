@@ -1,116 +1,122 @@
-# Simulation: testing the v2 model rules before building the app
+# Simulation: testing the model's data rules before building the app
 
 This folder carries out **section 6** of the design doc
-(`migraine-prediction-science-and-model.md`, v2). We invent a world where we *know*
-the true trigger effects. Then we damage the data the way real app users would,
-and check which model gets the truth back.
+(`migraine-prediction-science-and-model.md`, now v2.1). We invent a world where we
+*know* the true trigger effects. Then we damage the data the way real app users
+would, and check which pipeline gets the truth back. v2.1 repeats everything over
+20 random seeds, so we can tell real differences from luck.
 
 ```
 python -m pip install -r requirements.txt
-python run_experiment.py          # ~30 s: 200 people x 1 year x 5 scenarios
-python -m pytest -q               # sanity checks
+python run_experiment.py            # 20 seeds x 200 people x 1 year, ~6 min on 2 cores
+python run_experiment.py --seeds 4  # quick look
+python run_experiment.py --summarise-only   # rebuild summary.md from saved CSVs
+python -m pytest -q                 # 12 sanity checks, ~4 s
 ```
 
-The results are written to `results/` (`summary.md` has the full tables).
+The full tables are in `results/summary.md`; every fitted number per seed is in the
+`*_by_seed.csv` files.
 
 ## How it works (one picture per file)
 
 | File | What it is | Physical intuition |
 |---|---|---|
-| `migsim/params.py` | every knob: true effects, recording behaviour | the "lab bench settings" |
+| `migsim/params.py` | every knob: true effects, recording behaviour, the 8 scenarios | the "lab bench settings" |
 | `migsim/world.py` | true daily life of each simulated person | a leaky capacitor (trigger load Z) charging toward a **moving** breakdown voltage (threshold f(d) and the cycle) |
-| `migsim/observe.py` | what the app records | a faulty sensor: (a) early treatment hides attacks, (b) calm days go unlogged, (c) symptoms get ticked after the fact |
-| `migsim/features.py` | three ways to turn records into a table | `oracle` = perfect sensor, `naive` = believe the faulty sensor, `v2` = the doc's correction rules |
-| `migsim/model.py` | logistic model with one intercept per person, plus scoring | each person has their own baseline height; triggers tilt everyone the same way |
-| `run_experiment.py` | runs all scenarios and writes the tables and plot | |
+| `migsim/observe.py` | what the app records | a faulty sensor: early treatment hides attacks, calm days go unlogged, symptoms get ticked after the fact |
+| `migsim/features.py` | three ways to turn records into a table, plus the four C-1 labelling options | `oracle` = perfect sensor, `naive` = believe the faulty sensor, `v2` = the doc's correction rules |
+| `migsim/model.py` | logistic model with one intercept per person, logging weights, scoring | each person has their own baseline height; triggers tilt everyone the same way |
+| `migsim/experiment.py` | one complete run for one seed | |
+| `run_experiment.py` | runs many seeds in parallel and writes the summary and plot | |
 
-**Leaky load.** Every trigger is a bucket with a hole. Each day's exposure x is poured in,
-and a fraction λ of the old level is swapped for the new one:
-`Z[t] = (1−λ)·Z[t−1] + λ·x[t]`. With λ = 1 the bucket only remembers yesterday
-(alcohol, a pressure drop). With λ = 0.3 its half-life is about 2 days (sleep debt).
-λ is fixed from the literature, not learned (doc M-3).
+**Leaky load and the λ convention.** Every trigger is a bucket with a hole:
+`Z[t] = (1−λ)·Z[t−1] + λ·x[t]`. λ is the weight on the *newest* day (the usual
+exponential-smoothing α). λ = 1 means "yesterday only" (alcohol, a pressure drop);
+λ = 0.3 means a half-life of about 2 days (sleep debt). Half-life = ln 0.5 / ln(1−λ).
+λ is fixed from the literature, not learned (doc M-3). Unit tests pin this down.
+
+**Gap rule.** On a day with no entry, x is replaced by the person's running mean
+of what they logged before. So the bucket drains (or fills) toward the person's own
+level at that trigger's own speed.
 
 **Symptoms are a thermometer, not a heater.** In the simulated world, premonitory
-symptoms are *produced by* an attack that is about to start. They never cause one.
-So symptoms have no "true slope". The oracle's estimate is the target.
+symptoms are *produced by* an attack that is about to start. They never cause one,
+so they have no "true slope". The oracle's estimate is the target.
 
-## What the experiment found (seed 0, 200 people, 1 year)
+## Scenarios
 
-### 1. Trigger effects: v2 fixes most of the bias
+| Scenario | What goes wrong |
+|---|---|
+| `clean` | nothing (perfect logging) |
+| `early_fa05`, `early_fa15`, `early_fa25` | early treatment: half of prodromes are treated before any pain, otherwise 40% are treated at mild pain; 70% of treatments stop the attack. On top, 5 / 15 / 25% of symptom days (2+ symptoms, no attack coming) are treated anyway: false alarms |
+| `mnar_logging` | people skip the check-in more on calm days (about 60% logged) |
+| `retro_symptoms` | after half of attacks, symptoms are ticked for the day before |
+| `hidden_skip` | skipping is also driven by an unrecorded "away / exhausted" spell that raises drinking, sleep irregularity and risk |
+| `all` | early treatment (15%) + skipped logging + back-filled symptoms |
 
-Log-odds effects, with all three recording problems switched on (truth → oracle / naive / v2):
+## What v2.1 found (20 seeds, means)
 
-| effect | truth | oracle | naive | v2 |
+### 1. The intervals are honest
+With perfect data, the 90% intervals cover the oracle's average in 85–95% of seeds
+for every effect, and their width matches the real seed-to-seed spread. So the
+coverage numbers below can be trusted.
+
+### 2. C-1: label prodrome-only treatments differently for the two fits
+A prodrome-only treatment ("took it before any pain") is sometimes a real attack
+that the medicine stopped and sometimes a false alarm. The share that were real
+attacks was 0.71, 0.45 and 0.33 at false-alarm rates of 5, 15 and 25%.
+
+| Option | Trigger bias (mean of 7) | Symptom bias | Predicted ÷ true attacks | Verdict |
 |---|---|---|---|---|
-| stress let-down | 0.15 | 0.15 | **−0.01** | 0.11 |
-| night awakenings | 0.25 | 0.22 | 0.16 | 0.19 |
-| sleep deviation | 0.30 | 0.21 | 0.12 | 0.23 |
-| menstrual window | 0.80 | 0.76 | **0.57** | 0.68 |
-| premonitory symptoms | – | 0.67 | 0.84 | 0.87 |
+| (a) count as attack (v2 as written) | 0.016 → 0.064 | +0.08 → +0.37 | 1.05 → 1.26 | rejected: worsens as false alarms rise |
+| (b) count as no attack | 0.014 | −0.19 | 0.85 | rejected: always under-predicts |
+| (c) leave out of training | **0.006** | −0.12 → −0.03 | 0.88 → 0.93 | **use for the trigger report** |
+| (d) half attack, fixed weight 0.5 | 0.018 → 0.047 | −0.05 → +0.11 | **0.94 → 1.04** | **use for the risk prediction** |
 
-![coefficients](results/coefficients_all.png)
+(Ranges run from 5% to 25% false alarms.) Leaving the days out (c) creates the
+informative-censoring bias the review predicted, but only in the *symptom* effect;
+the trigger effects stay clean, and the trigger report has no symptoms in it. The
+half weight (d) is not tuned to the true share, which the app can't know, and still
+stays within ±6% calibration across the sweep.
 
-* **Skipped logging (C-3)** causes the worst naive error: the stress let-down effect
-  disappears completely (0.00). Treating a blank day as "stress 0" creates fake
-  "stress dropped" days that are not followed by attacks. v2 marks the day as missing
-  and reweights calm days by 1 / P(check-in). That brings it back to 0.13. Without the
-  reweighting it overshoots (0.20), because people check in more when stressed.
-  **The logging-propensity step in doc 3.2 is needed, not optional.**
-* **Back-filled symptoms (C-2)** inflate the naive symptom effect (1.02 vs 0.67). If
-  they also leak into the test set, the naive model *looks* excellent (per-person AUC
-  0.82 vs a real 0.70). This is the most dangerous failure, because it looks like success.
-  v2's timestamp rule removes it completely.
-* **Early treatment (C-1)** hides attacks from the naive model and shrinks every
-  trigger (the cycle effect falls from 0.76 to 0.56). Counting early-treated attacks as
-  events helps (0.69). It does **not** fully fix it, for the reason below.
+![C-1 options](results/c1_labelling.png)
 
-### 2. A new problem found: "false-alarm" early treatment
+### 3. Everything on: v2.1 vs naive
+- Brier skill on all days: v2.1 0.046, naive 0.006, perfect data 0.061. v2.1 wins
+  in 20 of 20 seeds.
+- Calibration on all days: v2.1 0.99, naive **0.51** (naive predicts about half
+  the real attacks: blank days look like calm days and aborted attacks vanish).
+- Trigger report (option c): mean trigger bias 0.015; stress let-down 0.14 vs 0.14
+  with perfect data (naive: 0.00).
 
-Users also take early medication on days when **no attack was coming**. The v2 rule
-counts those days as events too. In this simulation they outnumbered the real aborted
-attacks (1,218 vs 1,013). That inflates the symptom effect (0.89 vs 0.67) and dilutes
-the triggers. With false alarms switched off, v2 matches the oracle exactly
-(cycle 0.76, symptoms 0.67).
+### 4. Skipped days are much harder
+Per-person AUC is about 0.70 on check-in days but about 0.60 on skipped days for
+every pipeline without the true symptoms, because the evening symptom checklist is
+what carries most of the signal. A separate phone-only model for skipped days did no
+better than one model using the gap rule, so v2.1 keeps one model.
 
-**Suggested doc change:** when logging an early-treated attack, ask *"had the pain
-started?"*. Count "treated at mild pain" as an event. Keep "treated on symptoms only"
-as a separate, weaker outcome for a sensitivity analysis.
+### 5. Hidden-factor skipping
+With an unrecorded spell driving both skipping and risk, the v2.1 trigger effects
+stay within 0.02 of perfect data and calibration stays at 0.97. But even perfect
+data loads the hidden cause onto the triggers it travels with (sleep deviation 0.46
+against a true 0.30; alcohol 0.46 against 0.40). The report shows associations, not
+causes.
 
-### 3. Prediction: honest numbers are modest, as the literature says
+### 6. Still true from v2
+Back-filled symptoms inflate the naive symptom effect (1.03 vs 0.67) and make a naive
+model look far better than it is if they reach the test set; the timestamp rule
+removes this completely. With perfect logging, v2 equals the oracle exactly.
 
-Per-person, forward-in-time, scored against the true outcome (median over 200 people):
+## Limitations
+- Recording behaviour (treatment, false-alarm, check-in and back-fill rates, the
+  hidden-spell strength) is invented, though the false-alarm rate is now swept.
+- The fitted model has fixed slopes with person intercepts. Per-person power (how
+  long until someone's own trigger report says anything) is untested: stage 3.
+- The prodrome does not disturb sleep or stress yet, and λ is the same in the truth
+  and the model: both are stage 3 stress tests.
+- "Usual sleep" is a running mean, so even perfect data reads sleep deviation a
+  little low (0.28 vs 0.30). Compare pipelines with the oracle, not the raw truth.
 
-| model | AUC | Brier Skill Score vs base rate |
-|---|---|---|
-| base rate (baseline a) | 0.50 | 0.00 |
-| days-since + 30-day count (baseline b) | 0.56 | 0.00 |
-| naive | 0.70 | 0.065 (and under-predicts: mean 0.10 vs true 0.13) |
-| naive, symptoms leaking into the test set | *0.82* | *0.28* ← fake |
-| **v2** | **0.70** | **0.063** (mean 0.14 vs true 0.13) |
-| oracle (perfect data) | 0.70 | 0.084 |
-
-* The AUC hardly changes between naive and v2, because both rank days mostly by
-  symptoms. Naive's damage shows in the **trigger report** (wrong effects) and in
-  **calibration** (it under-predicts risk by about 25%).
-* An AUC of about 0.70 matches published diary-only models (Houle 0.65–0.73). The
-  Brier skill is small, which agrees with the doc's warning about base rates (PPV ~25–35%).
-
-### 4. Smaller notes
-* `Z_letdown|with_symptoms` in `summary.md`: putting symptoms (an *effect* of the
-  coming attack) in the same model as triggers can soak up part of the trigger effects.
-  Here the effect is small (0.14 vs 0.15), but the trigger report is fitted **without**
-  symptoms to be safe. Symptoms stay in the prediction model.
-* Sleep deviation comes out at 0.21, not 0.30, even in the oracle. The app has to
-  estimate each person's "usual sleep" from a running mean, and that measurement noise
-  pulls the slope toward zero. Compare v2 with the oracle, not with the raw truth.
-* Intervals are 90% Wald intervals using a **sandwich covariance clustered by person**,
-  so they account for days from the same person being linked and for the IPW weights.
-
-## Limitations / next steps
-1. Test the "had the pain started?" split (finding 2) as a v2.1 rule.
-2. Replace the fixed-slope logistic with the hierarchical PyMC model (random slopes),
-   and test the trigger-report rules (CI > 0 / ROPE / "not enough data") per person.
-3. Prodrome feedback: let the prodrome also disturb sleep and stress (doc C-3), and see
-   how much fake "trigger" effect appears.
-4. Repeat over many seeds to check that the 90% intervals cover the oracle about 90% of the time.
-5. Decision-curve analysis for alert thresholds (doc 3.5).
+## Next: stage 3
+Hierarchical PyMC model with random slopes; time-to-first-finding per person under
+the ROPE rule; prodrome-disturbs-sleep and wrong-λ stress tests; an on-phone refit.

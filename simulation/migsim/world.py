@@ -34,7 +34,10 @@ def f_days_since(d, p: WorldParams):
 
 
 def ewma(x, lam):
-    """Leaky load: Z[t] = (1-lam) Z[t-1] + lam x[t], started at the series mean."""
+    """Leaky load: Z[t] = (1-lam) Z[t-1] + lam x[t], started at the series mean.
+
+    lam is the weight on the newest day (see params.py): lam=1 -> yesterday only.
+    """
     z = np.empty_like(x, dtype=float)
     prev = float(np.mean(x))
     for t, xt in enumerate(x):
@@ -70,7 +73,28 @@ def _exposures(n, rng, p: WorldParams):
 
     return dict(stress=stress, letdown=letdown, awakenings=awakenings,
                 sleep_hours=sleep_hours, sleep_dev=sleep_dev, alcohol=alcohol,
-                pressure=pressure, pressure_drop=pressure_drop)
+                pressure=pressure, pressure_drop=pressure_drop, sleep_mean=sleep_mean)
+
+
+def _hidden_spells(n, x, rng, p: WorldParams):
+    """Unrecorded 'away / exhausted' spells (v2.1 stress test).
+
+    Uses its own random stream, so switching spells on leaves every other draw of
+    the person unchanged. During a spell sleep varies more and alcohol is likelier.
+    """
+    spell = np.zeros(n)
+    on = False
+    for t in range(n):
+        on = (rng.random() >= p.spell_end_p) if on else (rng.random() < p.spell_start_p)
+        spell[t] = on
+    if spell.any():
+        m = x["sleep_mean"]
+        stretched = m + (x["sleep_hours"] - m) * (p.spell_sleep_sd / 0.9)
+        x["sleep_hours"] = np.where(spell == 1, stretched, x["sleep_hours"])
+        x["sleep_dev"] = np.abs(x["sleep_hours"] - m)
+        extra = (rng.random(n) < p.spell_alcohol_add) & (spell == 1)
+        x["alcohol"] = np.maximum(x["alcohol"], extra.astype(float))
+    return spell
 
 
 def _cycle_window(n, rng, p: WorldParams):
@@ -96,6 +120,9 @@ def simulate_world(p: WorldParams | None = None, seed: int = 0) -> pd.DataFrame:
 
     for i in range(p.n_users):
         x = _exposures(n, rng, p)
+        spell = (_hidden_spells(n, x, np.random.default_rng([seed, i, 7]), p)
+                 if p.hidden_spells else np.zeros(n))
+        x.pop("sleep_mean")
         cycle, cycle_type = _cycle_window(n, rng, p)
         alpha = rng.normal(p.alpha_mean, p.alpha_sd)
 
@@ -118,6 +145,7 @@ def simulate_world(p: WorldParams | None = None, seed: int = 0) -> pd.DataFrame:
             eta = alpha + gamma_term(p, cycle[t]) + f_days_since(d, p)
             eta += sum(betas[k] * loads[k][t - 1] for k in betas)
             eta += p.beta_drop_x_poor_sleep * x["pressure_drop"][t - 1] * poor_sleep[t - 1]
+            eta += p.spell_risk * spell[t - 1]     # unmeasured; 0 unless spells are on
             if rng.random() < expit(eta):
                 onset[t] = 1
                 last = t
@@ -132,6 +160,7 @@ def simulate_world(p: WorldParams | None = None, seed: int = 0) -> pd.DataFrame:
             "user": i, "day": np.arange(n), "cycle_type": cycle_type,
             **x, "cycle_window": cycle, "symptoms": symptoms, "prodrome": prodrome.astype(int),
             "onset": onset, "recurrence": recur, "days_since": days_since,
+            "spell": spell.astype(int),
         })
         rows.append(df)
 

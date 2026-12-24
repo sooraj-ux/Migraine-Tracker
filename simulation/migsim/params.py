@@ -3,17 +3,22 @@
 Two groups of parameters:
 
 * ``WorldParams``   - the *true* biology we pretend to know. The model we fit later
-                      should recover these numbers (design doc v2, section 3.2).
-* ``ObsParams``     - how a real user *records* that biology in the app. These are
-                      the three distortions from section 6 of the design doc:
-                      (a) early treatment, (b) skipped logging on good days,
+                      should recover these numbers (design doc, section 3.2).
+* ``ObsParams``     - how a real user *records* that biology in the app:
+                      (a) early treatment (and false-alarm treatment),
+                      (b) skipped logging on good days,
                       (c) symptoms logged after the fact.
 
 All effects are on the log-odds scale (a coefficient of 0.4 means the odds of an
 attack tomorrow are multiplied by exp(0.4) = 1.49).
+
+Lambda convention (used everywhere): Z[t] = (1 - lam) * Z[t-1] + lam * x[t].
+lam is the weight on the NEWEST day, the usual exponential-smoothing "alpha"
+(pandas' ``ewm(alpha=...)``). So lam = 1 means "yesterday only" (no memory) and a
+small lam means a long memory. Half-life in days = ln(0.5) / ln(1 - lam).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass
@@ -65,13 +70,25 @@ class WorldParams:
     prodrome_symptom_p: float = 0.12  # each of 8 further items, given a prodrome
     baseline_symptom_p: float = 0.07  # each of 9 items on an ordinary day
 
+    # ---- hidden "away / exhausted" spells (v2.1 stress test, off by default) ----
+    # A factor the app never records. During a spell the person drinks more, sleeps
+    # more irregularly, has a slightly higher attack risk on top of that, and (in
+    # observe.py) logs much less. This makes skipping depend on something unseen.
+    hidden_spells: bool = False
+    spell_start_p: float = 0.03    # chance a spell starts on a given day
+    spell_end_p: float = 0.25      # chance it ends on a given day (mean ~4 days)
+    spell_risk: float = 0.4        # direct extra log-odds the next day (unmeasured)
+    spell_alcohol_add: float = 0.2  # extra daily chance of alcohol
+    spell_sleep_sd: float = 1.6    # sleep varies more (normal: 0.9 h)
+
 
 @dataclass
 class ObsParams:
     # (a) early treatment -------------------------------------------------------
     early_treatment: bool = False
-    p_treat_if_prodrome: float = 0.5   # user takes early medication when prodrome felt
-    p_abort: float = 0.7               # ... and it stops the attack
+    p_treat_if_prodrome: float = 0.5   # treats during the prodrome, BEFORE any pain
+    p_treat_mild_pain: float = 0.4     # otherwise, treats once mild pain has started
+    p_abort: float = 0.7               # early treatment stops the attack
     p_false_alarm_treat: float = 0.15  # treats on a non-attack day with >=2 symptoms
 
     # (b) skipped logging, more often on good days (missing not at random) --------
@@ -80,6 +97,7 @@ class ObsParams:
     checkin_logit_per_symptom: float = 0.6
     checkin_logit_per_stress: float = 0.15   # per point above 5
     checkin_logit_headache: float = 2.5      # headache today -> very likely opens app
+    checkin_logit_spell: float = -2.0        # hidden spell -> rarely opens app
     p_attack_logged_with_checkin: float = 0.98
     p_attack_logged_without_checkin: float = 0.85
 
@@ -88,20 +106,28 @@ class ObsParams:
     p_backfill: float = 0.5            # after an attack, goes back and edits yesterday
     backfill_extra_symptom_p: float = 0.25  # each of 9 items "remembered"
 
-    @classmethod
-    def scenario(cls, name: str) -> "ObsParams":
-        """Named scenarios used by run_experiment.py."""
-        flags = {
-            "clean":         dict(),
-            "early_treat":   dict(early_treatment=True),
-            "mnar_logging":  dict(mnar_logging=True),
-            "retro_symptoms": dict(retrospective_symptoms=True),
-            "all":           dict(early_treatment=True, mnar_logging=True,
-                                  retrospective_symptoms=True),
-        }
-        if name not in flags:
-            raise ValueError(f"unknown scenario {name!r}; choose from {list(flags)}")
-        return cls(**flags[name])
+
+# name: (world variant, observation settings)
+SCENARIO_SPECS = {
+    "clean":          ("base", dict()),
+    "early_fa05":     ("base", dict(early_treatment=True, p_false_alarm_treat=0.05)),
+    "early_fa15":     ("base", dict(early_treatment=True, p_false_alarm_treat=0.15)),
+    "early_fa25":     ("base", dict(early_treatment=True, p_false_alarm_treat=0.25)),
+    "mnar_logging":   ("base", dict(mnar_logging=True)),
+    "retro_symptoms": ("base", dict(retrospective_symptoms=True)),
+    "hidden_skip":    ("spells", dict(mnar_logging=True)),
+    "all":            ("base", dict(early_treatment=True, mnar_logging=True,
+                                    retrospective_symptoms=True)),
+}
+SCENARIOS = list(SCENARIO_SPECS)
 
 
-SCENARIOS = ["clean", "early_treat", "mnar_logging", "retro_symptoms", "all"]
+def scenario(name: str, base_world: WorldParams | None = None):
+    """Return (WorldParams, ObsParams) for a named scenario."""
+    if name not in SCENARIO_SPECS:
+        raise ValueError(f"unknown scenario {name!r}; choose from {SCENARIOS}")
+    world_kind, obs_kw = SCENARIO_SPECS[name]
+    wp = base_world or WorldParams()
+    if world_kind == "spells":
+        wp = replace(wp, hidden_spells=True)
+    return wp, ObsParams(**obs_kw)

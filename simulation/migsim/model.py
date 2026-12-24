@@ -10,11 +10,11 @@ Scoring (doc 3.5):
   * forward in time only: train on the first part of the year, test on the rest
   * per-person AUC and Brier Skill Score, reported as the median over people
   * baselines: (a) personal base rate, (b) days-since-last-attack + 30-day count
+  * v2.1: every day is scored, with check-in days and skipped days also shown apart
 """
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import roc_auc_score
 
 from .features import TRIGGERS, d_bin_names
 
@@ -156,19 +156,32 @@ def expit(x):
     return 1.0 / (1.0 + np.exp(-x))
 
 
-def per_person_scores(eval_df: pd.DataFrame, prob_cols, base_col):
-    """Median per-person AUC and Brier Skill Score (vs base_col) for each model."""
+def score(eval_df: pd.DataFrame, prob_cols, base_col):
+    """Per-person AUC and Brier Skill Score (vs base_col), plus calibration.
+
+    median_auc / median_bss : medians over people who had at least one attack and
+                              one attack-free day in the scored set (doc 3.5)
+    calib_ratio             : total predicted risk / total true attacks
+                              (1.0 = right on average; >1 over-predicts)
+
+    AUC per person uses the rank form (Mann-Whitney), computed for all people at
+    once: AUC = (sum of the attack days' ranks - n1(n1+1)/2) / (n1 * n0).
+    """
+    df = eval_df
+    g = df.groupby("user")
+    n1 = g["truth_y"].sum()
+    n0 = g["truth_y"].count() - n1
+    usable = (n1 > 0) & (n0 > 0)
+    b_base = ((df[base_col] - df["truth_y"]) ** 2).groupby(df["user"]).mean()
     out = {}
     for c in prob_cols:
-        aucs, bss = [], []
-        for _, g in eval_df.groupby("user"):
-            y = g["truth_y"].to_numpy()
-            if y.min() == y.max():
-                continue
-            aucs.append(roc_auc_score(y, g[c]))
-            b_model = np.mean((g[c] - y) ** 2)
-            b_base = np.mean((g[base_col] - y) ** 2)
-            bss.append(1 - b_model / b_base)
-        out[c] = {"median_auc": float(np.median(aucs)), "median_bss": float(np.median(bss)),
-                  "n_people": len(aucs)}
+        ranks = g[c].rank(method="average")
+        rank_sum = (ranks * df["truth_y"]).groupby(df["user"]).sum()
+        auc = (rank_sum - n1 * (n1 + 1) / 2) / (n1 * n0)
+        b_model = ((df[c] - df["truth_y"]) ** 2).groupby(df["user"]).mean()
+        bss = 1 - b_model / b_base
+        out[c] = {"median_auc": float(auc[usable].median()) if usable.any() else np.nan,
+                  "median_bss": float(bss[usable].median()) if usable.any() else np.nan,
+                  "calib_ratio": float(df[c].sum() / max(df["truth_y"].sum(), 1)),
+                  "n_people": int(usable.sum())}
     return pd.DataFrame(out).T

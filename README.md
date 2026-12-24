@@ -6,21 +6,21 @@ It reports *associations, not causes*, and only suggests low-cost behavioural st
 Not medical advice.
 
 The science and the model are described in the design doc
-`migraine-prediction-science-and-model.md` (v2), which is kept in the project notes.
+`migraine-prediction-science-and-model.md` (v2.1), which is kept in the project notes.
 
 ## Repository layout
 
 | Folder | Status | What |
 |---|---|---|
-| `simulation/` | ✅ started | Python simulation that tests the model's data rules before any app code (doc section 6). See `simulation/README.md` for results. |
+| `simulation/` | ✅ stage 2 done (v2.1, 20 seeds) | Python simulation that tests the model's data rules before any app code (doc section 6). See `simulation/README.md` for results. |
 | `app/` | planned | Android app (Kotlin) |
-| `backend/` | planned | weekly hierarchical refit (PyMC/Stan) |
+| `backend/` | maybe | only if cross-user pooling is needed; the weekly refit runs on the phone by default |
 
 ## Quick start (simulation)
 
 ```
 cd simulation
 python -m pip install -r requirements.txt
-python run_experiment.py
+python run_experiment.py --seeds 4   # quick; drop --seeds for the full 20
 python -m pytest -q
 ```
