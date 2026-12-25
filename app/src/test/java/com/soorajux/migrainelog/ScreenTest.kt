@@ -1,0 +1,135 @@
+package com.soorajux.migrainelog
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.soorajux.migrainelog.data.Kind
+import com.soorajux.migrainelog.data.LogDatabase
+import com.soorajux.migrainelog.data.Settings
+import com.soorajux.migrainelog.logic.DayStatus
+import com.soorajux.migrainelog.logic.status
+import com.soorajux.migrainelog.ui.App
+import com.soorajux.migrainelog.ui.LogViewModel
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Uses the app the way a person would, on a pretend phone, and saves pictures of the screens. */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h914dp-420dpi")
+class ScreenTest {
+    @get:Rule val ui = createComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var db: LogDatabase
+    private lateinit var vm: LogViewModel
+    private val today = LocalDate.of(2026, 12, 25)
+
+    @Before fun start() {
+        db = Room.inMemoryDatabaseBuilder(context, LogDatabase::class.java).allowMainThreadQueries().build()
+        vm = LogViewModel(db.dao(), Settings(context), { Sample.at("2026-12-25T21:10:00") }, ZoneId.of(Sample.Z))
+    }
+    @After fun stop() = db.close()
+
+    private fun fill() = runBlocking {
+        Sample.checkIns.forEach { db.dao().add(it) }; Sample.sleep.forEach { db.dao().add(it) }
+        Sample.attacks.forEach { db.dao().add(it) }; Sample.periods.forEach { db.dao().add(it) }
+    }
+    private fun open() {
+        ui.setContent { App(vm) }
+        ui.waitUntil(5_000) { vm.log.value != null }
+        ui.waitForIdle()
+    }
+    private fun tap(text: String) { ui.onNodeWithText(text).performScrollTo().performClick(); ui.waitForIdle() }
+    private fun pick(label: String) { ui.onNodeWithContentDescription(label).performScrollTo().performClick(); ui.waitForIdle() }
+    private fun saveForm() { ui.onNodeWithText("Save").performClick(); ui.waitForIdle() }
+    private fun picture(name: String) = ui.onRoot().captureRoboImage("build/screens/$name.png")
+
+    @Test fun oneTapDay() {
+        open(); picture("1_today_empty")
+        tap("No headache, no symptoms today")
+        ui.waitUntil(5_000) { vm.log.value!!.checkIns[today] != null }
+        val c = vm.log.value!!.checkIns[today]!!
+        assertTrue(c.quick); assertFalse(c.headache); assertEquals("", c.symptoms); assertNull(c.stress)
+        ui.waitForIdle(); ui.onNodeWithText("Logged: no headache and no symptoms.").assertExists()
+    }
+
+    @Test fun fullCheckIn() {
+        open(); tap("Start check-in")
+        ui.onNodeWithText("Save").assertIsNotEnabled()              // nothing is answered for you
+        pick("Headache: No"); ui.onNodeWithText("Save").assertIsEnabled()
+        pick("Stress: 6"); tap("Yawning"); tap("Thirst")
+        picture("2_checkin")
+        pick("More: Coffee or tea (cups)"); pick("More: Coffee or tea (cups)")
+        picture("2_checkin_lower"); saveForm()
+        ui.waitUntil(5_000) { vm.log.value!!.checkIns[today] != null }
+        val c = vm.log.value!!.checkIns[today]!!
+        assertEquals(6, c.stress); assertEquals("yawning thirst", c.symptoms); assertEquals(1, c.caffeine)
+        assertNull(c.alcohol); assertNull(c.mood)                   // unanswered stays unanswered
+    }
+
+    @Test fun headacheOnCheckInLeadsToTheAttackForm() {
+        open(); tap("Start check-in"); pick("Headache: Yes"); saveForm()
+        ui.onNodeWithText("What happened?").assertExists()
+    }
+
+    @Test fun attackMustSayWhetherPainHadStarted() {
+        open(); tap("Log an attack")
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        pick("What happened: I have or had a headache"); ui.onNodeWithText("Save").assertIsEnabled()
+        pick("Pain: 6"); picture("3_attack")
+        pick("Medicine: Yes"); ui.onNodeWithText("Save").assertIsNotEnabled()
+        pick("Pain had started: Yes"); picture("3_attack_lower"); saveForm()
+        ui.waitUntil(5_000) { vm.log.value!!.attacks.isNotEmpty() }
+        val a = vm.log.value!!.attacks.single()
+        assertEquals(Kind.HEADACHE, a.kind); assertEquals(6, a.severity); assertEquals(true, a.painStarted)
+        assertEquals(DayStatus.HEADACHE, vm.log.value!!.status(today, vm.zone))
+    }
+
+    @Test fun changingAnEntryKeepsTheOldVersion() {
+        fill(); open()
+        tap("Early medicine today: did pain follow?")
+        pick("What happened: I have or had a headache"); saveForm()
+        ui.waitUntil(5_000) { vm.log.value!!.attacks.first().kind == Kind.HEADACHE }
+        val all = runBlocking { db.dao().attacks().first() }.filter { it.uid == "a3" }
+        assertEquals(listOf(Kind.EARLY, Kind.HEADACHE), all.map { it.kind })
+        assertEquals(false, all.last().painStarted)                 // still: taken before the pain
+    }
+
+    @Test fun historyShowsUnknownDaysAsNotLogged() {
+        fill(); vm.changeTrackPeriods(true); open(); picture("4_today_filled")
+        ui.onNodeWithText("History").performClick(); ui.waitForIdle()
+        ui.onNode(hasContentDescription("Saturday 19 December: Not logged")).assertExists()
+        ui.onNode(hasContentDescription("Wednesday 23 December: Logged, no headache, period started")).assertExists()
+        pick("Tuesday 22 December: Headache"); picture("5_history")
+        ui.onNodeWithText("Settings").performClick(); ui.waitForIdle(); picture("6_settings")
+    }
+
+    @Test @Config(qualifiers = "w411dp-h914dp-night-420dpi") fun darkScreens() {
+        fill(); open(); picture("7_dark_today")
+        ui.onNodeWithText("History").performClick(); ui.waitForIdle(); picture("7_dark_history")
+    }
+}

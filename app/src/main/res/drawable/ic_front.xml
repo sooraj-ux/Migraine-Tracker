@@ -1,0 +1,6 @@
+<!-- A calm horizon: a low sun over a line, one logged day at a time. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#E3B98A" android:pathData="M36,60a18,18 0,0 1,36 0z" />
+    <path android:strokeColor="#9CC3C0" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M30,66h48M38,75h32" />
+</vector>
