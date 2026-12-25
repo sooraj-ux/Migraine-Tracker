@@ -1,6 +1,7 @@
 package com.soorajux.migrainelog
 
 import android.content.Context
+import android.os.Looper
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
@@ -23,6 +24,7 @@ import com.soorajux.migrainelog.ui.App
 import com.soorajux.migrainelog.ui.LogViewModel
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -34,6 +36,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -49,10 +52,14 @@ class ScreenTest {
     private val today = LocalDate.of(2026, 12, 25)
 
     @Before fun start() {
-        db = Room.inMemoryDatabaseBuilder(context, LogDatabase::class.java).allowMainThreadQueries().build()
+        db = Room.inMemoryDatabaseBuilder(context, LogDatabase::class.java).allowMainThreadQueries()
+            .setQueryExecutor { it.run() }.setTransactionExecutor(Executors.newSingleThreadExecutor()).build()
         vm = LogViewModel(db.dao(), Settings(context), { Sample.at("2026-12-25T21:10:00") }, ZoneId.of(Sample.Z))
     }
     @After fun stop() = db.close()
+
+    /** Lets the pretend phone do its waiting work, then looks again. */
+    private fun waitFor(what: () -> Boolean) = ui.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); what() }
 
     private fun fill() = runBlocking {
         Sample.checkIns.forEach { db.dao().add(it) }; Sample.sleep.forEach { db.dao().add(it) }
@@ -60,7 +67,7 @@ class ScreenTest {
     }
     private fun open() {
         ui.setContent { App(vm) }
-        ui.waitUntil(30_000) { vm.log.value != null }
+        waitFor { vm.log.value != null }
         ui.waitForIdle()
     }
     private fun tap(text: String) { ui.onNodeWithText(text).performScrollTo().performClick(); ui.waitForIdle() }
@@ -71,7 +78,7 @@ class ScreenTest {
     @Test fun oneTapDay() {
         open(); picture("1_today_empty")
         tap("No headache, no symptoms today")
-        ui.waitUntil(30_000) { vm.log.value!!.checkIns[today] != null }
+        waitFor { vm.log.value!!.checkIns[today] != null }
         val c = vm.log.value!!.checkIns[today]!!
         assertTrue(c.quick); assertFalse(c.headache); assertEquals("", c.symptoms); assertNull(c.stress)
         ui.waitForIdle(); ui.onNodeWithText("Logged: no headache and no symptoms.").assertExists()
@@ -85,7 +92,7 @@ class ScreenTest {
         picture("2_checkin")
         pick("More: Coffee or tea (cups)"); pick("More: Coffee or tea (cups)")
         picture("2_checkin_lower"); saveForm()
-        ui.waitUntil(30_000) { vm.log.value!!.checkIns[today] != null }
+        waitFor { vm.log.value!!.checkIns[today] != null }
         val c = vm.log.value!!.checkIns[today]!!
         assertEquals(6, c.stress); assertEquals("yawning thirst", c.symptoms); assertEquals(1, c.caffeine)
         assertNull(c.alcohol); assertNull(c.mood)                   // unanswered stays unanswered
@@ -103,7 +110,7 @@ class ScreenTest {
         pick("Pain: 6"); picture("3_attack")
         pick("Medicine: Yes"); ui.onNodeWithText("Save").assertIsNotEnabled()
         pick("Pain had started: Yes"); picture("3_attack_lower"); saveForm()
-        ui.waitUntil(30_000) { vm.log.value!!.attacks.isNotEmpty() }
+        waitFor { vm.log.value!!.attacks.isNotEmpty() }
         val a = vm.log.value!!.attacks.single()
         assertEquals(Kind.HEADACHE, a.kind); assertEquals(6, a.severity); assertEquals(true, a.painStarted)
         assertEquals(DayStatus.HEADACHE, vm.log.value!!.status(today, vm.zone))
@@ -113,7 +120,7 @@ class ScreenTest {
         fill(); open()
         tap("Early medicine today: did pain follow?")
         pick("What happened: I have or had a headache"); saveForm()
-        ui.waitUntil(30_000) { vm.log.value!!.attacks.first().kind == Kind.HEADACHE }
+        waitFor { vm.log.value!!.attacks.first().kind == Kind.HEADACHE }
         val all = runBlocking { db.dao().attacks().first() }.filter { it.uid == "a3" }
         assertEquals(listOf(Kind.EARLY, Kind.HEADACHE), all.map { it.kind })
         assertEquals(false, all.last().painStarted)                 // still: taken before the pain

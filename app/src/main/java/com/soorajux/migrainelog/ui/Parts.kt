@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
@@ -113,7 +114,7 @@ fun <T> PickOne(options: List<Pair<T, String>>, chosen: T?, name: String, onPick
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((value, label) in options) FilterChip(
             selected = value == chosen, onClick = { onPick(if (value == chosen) null else value) },
-            label = { Text(label, Modifier.padding(vertical = 10.dp)) },
+            label = { Text(label, Modifier.padding(vertical = 10.dp).widthIn(min = 18.dp), textAlign = TextAlign.Center) },
             modifier = Modifier.widthIn(min = 48.dp).semantics { contentDescription = "$name: $label" })
     }
 

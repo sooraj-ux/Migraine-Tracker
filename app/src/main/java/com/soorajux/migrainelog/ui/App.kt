@@ -1,6 +1,7 @@
 package com.soorajux.migrainelog.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -20,36 +21,40 @@ import java.time.LocalDate
  * "checkin:2026-12-25", so Android can remember it when the phone is turned.
  */
 @Composable
-fun App(vm: LogViewModel) = LogTheme {
-    var tab by rememberSaveable { mutableStateOf("today") }
+fun App(vm: LogViewModel) {
     var place by rememberSaveable { mutableStateOf("today") }
+    val attackForm = place.startsWith("attack:") || place.startsWith("newattack:")
+    LogTheme(dim = attackForm || isSystemInDarkTheme()) { Places(vm, place) { place = it } }
+}
+
+@Composable
+private fun Places(vm: LogViewModel, place: String, go: (String) -> Unit) {
+    var tab by rememberSaveable { mutableStateOf("today") }
     val saved by vm.log.collectAsStateWithLifecycle()
     val log = saved
-    val home = { place = tab }
-    BackHandler(place != "today") { if (place == tab) { tab = "today"; place = "today" } else place = tab }
+    val home = { go(tab) }
+    BackHandler(place != "today") { if (place == tab) tab = "today"; go(tab) }
 
     Surface(color = MaterialTheme.colorScheme.background) {
         if (log == null) return@Surface
         val what = place.substringBefore(":")
         val which = place.substringAfter(":", "")
         when (what) {
-            "checkin" -> CheckInScreen(vm, log, LocalDate.parse(which), home) { place = "newattack:$which" }
+            "checkin" -> CheckInScreen(vm, log, LocalDate.parse(which), home) { go("newattack:$which") }
             "sleep" -> SleepScreen(vm, log, LocalDate.parse(which), home)
-            "newattack" -> LogTheme(dim = true) { Surface { AttackScreen(vm, null, LocalDate.parse(which), home) } }
-            "attack" -> LogTheme(dim = true) {
-                Surface { AttackScreen(vm, log.attacks.find { it.uid == which }, vm.today(), home) }
-            }
+            "newattack" -> AttackScreen(vm, null, LocalDate.parse(which), home)
+            "attack" -> AttackScreen(vm, log.attacks.find { it.uid == which }, vm.today(), home)
             else -> Scaffold(bottomBar = {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     for ((key, label) in listOf("today" to "Today", "history" to "History", "settings" to "Settings"))
-                        NavigationBarItem(selected = tab == key, onClick = { tab = key; place = key },
+                        NavigationBarItem(selected = tab == key, onClick = { tab = key; go(key) },
                             icon = { TabMark(key) }, label = { Text(label) })
                 }
             }) { inner ->
                 when (tab) {
-                    "history" -> HistoryScreen(vm, log, inner) { place = it }
+                    "history" -> HistoryScreen(vm, log, inner, go)
                     "settings" -> SettingsScreen(vm, inner)
-                    else -> TodayScreen(vm, log, inner, goSettings = { tab = "settings"; place = "settings" }) { place = it }
+                    else -> TodayScreen(vm, log, inner, goSettings = { tab = "settings"; go("settings") }, open = go)
                 }
             }
         }

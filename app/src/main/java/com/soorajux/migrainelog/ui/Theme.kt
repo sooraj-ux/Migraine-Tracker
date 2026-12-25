@@ -1,11 +1,14 @@
 package com.soorajux.migrainelog.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 /*
  * Light hurts during a migraine, so the dark palette stays dim: no pure white, no
@@ -35,5 +38,14 @@ private val Day = lightColorScheme(
 )
 
 @Composable
-fun LogTheme(dim: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) =
+fun LogTheme(dim: Boolean, content: @Composable () -> Unit) {
+    val view = LocalView.current
+    // Keep the clock and battery icons at the top readable on either background.
+    SideEffect {
+        (view.context as? Activity)?.window?.let {
+            WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = !dim
+            WindowCompat.getInsetsController(it, view).isAppearanceLightNavigationBars = !dim
+        }
+    }
     MaterialTheme(colorScheme = if (dim) Dim else Day, content = content)
+}
