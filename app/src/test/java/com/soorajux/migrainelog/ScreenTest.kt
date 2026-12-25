@@ -132,6 +132,8 @@ class ScreenTest {
         ui.onNode(hasContentDescription("Saturday 19 December: Not logged")).assertExists()
         ui.onNode(hasContentDescription("Wednesday 23 December: Logged, no headache, period started")).assertExists()
         pick("Tuesday 22 December: Headache"); picture("5_history")
+        tap("Change check-in"); ui.onNodeWithText("Cancel").performClick(); ui.waitForIdle()
+        ui.onNodeWithText("Tuesday 22 December").assertExists()     // still on the chosen day
         ui.onNodeWithText("Settings").performClick(); ui.waitForIdle(); picture("6_settings")
     }
 

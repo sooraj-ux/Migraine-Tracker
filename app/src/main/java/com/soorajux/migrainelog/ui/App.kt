@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
@@ -33,6 +34,7 @@ private fun Places(vm: LogViewModel, place: String, go: (String) -> Unit) {
     val saved by vm.log.collectAsStateWithLifecycle()
     val log = saved
     val home = { go(tab) }
+    val kept = rememberSaveableStateHolder()     // remembers the chosen day while a form is open
     BackHandler(place != "today") { if (place == tab) tab = "today"; go(tab) }
 
     Surface(color = MaterialTheme.colorScheme.background) {
@@ -51,10 +53,12 @@ private fun Places(vm: LogViewModel, place: String, go: (String) -> Unit) {
                             icon = { TabMark(key) }, label = { Text(label) })
                 }
             }) { inner ->
-                when (tab) {
-                    "history" -> HistoryScreen(vm, log, inner, go)
-                    "settings" -> SettingsScreen(vm, inner)
-                    else -> TodayScreen(vm, log, inner, goSettings = { tab = "settings"; go("settings") }, open = go)
+                kept.SaveableStateProvider(tab) {
+                    when (tab) {
+                        "history" -> HistoryScreen(vm, log, inner, go)
+                        "settings" -> SettingsScreen(vm, inner)
+                        else -> TodayScreen(vm, log, inner, goSettings = { tab = "settings"; go("settings") }, open = go)
+                    }
                 }
             }
         }
