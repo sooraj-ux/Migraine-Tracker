@@ -47,6 +47,11 @@ private fun Attack.covers(day: LocalDate, zone: ZoneId): Boolean {
 
 fun Log.attacksOn(day: LocalDate, zone: ZoneId) = attacks.filter { it.covers(day, zone) }
 
+/** Headaches from the last 3 days with no end time yet. Today asks about them, so they aren't forgotten. */
+fun Log.stillOpen(now: Long, zone: ZoneId) = attacks.filter {
+    it.kind == Kind.HEADACHE && it.endAt == null && dateOf(it.startAt, zone) >= dateOf(now, zone).minusDays(3)
+}
+
 /** A day with nothing entered is NOT_LOGGED. It is never assumed to be headache-free. */
 fun Log.status(day: LocalDate, zone: ZoneId): DayStatus {
     val here = attacksOn(day, zone)

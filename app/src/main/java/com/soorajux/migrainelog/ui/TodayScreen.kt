@@ -1,111 +1,145 @@
 package com.soorajux.migrainelog.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.dp
+import com.soorajux.migrainelog.data.Attack
+import com.soorajux.migrainelog.data.CheckIn
 import com.soorajux.migrainelog.data.Kind
+import com.soorajux.migrainelog.data.Sleep
+import com.soorajux.migrainelog.logic.DayStatus
 import com.soorajux.migrainelog.logic.Log
 import com.soorajux.migrainelog.logic.attacksOn
 import com.soorajux.migrainelog.logic.counts
+import com.soorajux.migrainelog.logic.dateOf
+import com.soorajux.migrainelog.logic.status
+import com.soorajux.migrainelog.logic.stillOpen
+import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @Composable
-fun TodayScreen(vm: LogViewModel, log: Log, inner: PaddingValues, goSettings: () -> Unit, open: (String) -> Unit) = Page(inner) {
+fun TodayScreen(vm: LogViewModel, log: Log, inner: PaddingValues, goTab: (String) -> Unit,
+                tell: (String) -> Unit, open: (String) -> Unit) = Page(inner) {
     val day = vm.today()
     val attacks = log.attacksOn(day, vm.zone)
+    val stillOn = log.stillOpen(vm.now(), vm.zone).filter { it !in attacks }
     PageTitle(day.pretty())
+    TwoWeeks(vm, log, day) { goTab("history") }
 
     // An attack comes first: someone in pain should not have to look for the button.
-    Button({ open("newattack:$day") }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-        Text("Log an attack", style = MaterialTheme.typography.titleMedium)
-    }
-    for (a in attacks) OutlinedButton({ open("attack:${a.uid}") }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Text(if (a.kind == Kind.HEADACHE) "Today's attack: add or change details" else "Early medicine today: did pain follow?")
-    }
+    Gap(24)
+    MainButton("Log an attack", Modifier.heightIn(min = 72.dp), colors = ButtonDefaults.buttonColors(
+        MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)) { open("newattack:$day") }
 
-    Panel {
-        val c = log.checkIns[day]
-        Text("Evening check-in", style = MaterialTheme.typography.titleMedium)
-        if (c == null) {
-            Quiet("Best done in the evening, once the day is nearly over.")
-            Button({ open("checkin:$day") }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Start check-in") }
-            if (attacks.isEmpty()) OutlinedButton({ vm.saveFine(day) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text("No headache, no symptoms today")
+    if (attacks.isNotEmpty() || stillOn.isNotEmpty()) {
+        Gap(12)
+        Group {
+            (stillOn + attacks).forEachIndexed { i, a ->
+                if (i > 0) Divide()
+                AttackRow(vm, a, day) { open("attack:${a.uid}") }
             }
-        } else {
-            Quiet(if (c.quick) "Logged: no headache and no symptoms." else if (c.headache) "Logged, with a headache." else "Logged, no headache.")
-            TextButton({ open("checkin:$day") }) { Text(if (c.quick) "Add more detail" else "Change") }
         }
     }
 
-    Panel {
-        val s = log.sleep[day]
-        Text("Last night's sleep", style = MaterialTheme.typography.titleMedium)
-        if (s == null) OutlinedButton({ open("sleep:$day") }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Add sleep") }
-        else {
-            Quiet("%.1f hours, woke up %d %s.".format(s.hours, s.awakenings, if (s.awakenings == 1) "time" else "times"))
-            TextButton({ open("sleep:$day") }) { Text("Change") }
-        }
+    // In the morning last night's sleep is freshest; in the evening the check-in is due.
+    val hour = Instant.ofEpochMilli(vm.now()).atZone(vm.zone).hour
+    val evening = hour >= 16 || hour < 4
+    Gap(12)
+    Group {
+        if (evening) { CheckInPart(vm, log.checkIns[day], day, attacks.isEmpty(), tell, open); Divide() }
+        SleepRow(log.sleep[day]) { open("sleep:$day") }
+        if (!evening) { Divide(); CheckInPart(vm, log.checkIns[day], day, attacks.isEmpty(), tell, open) }
+        if (!vm.reminderOn) { Divide(); EntryRow("Evening reminder", "Off", "Set up") { goTab("settings") } }
     }
 
     val month = log.counts(day.minusDays(29), day, vm.zone)
-    if (month.logged > 0) Panel {
-        Text("Last 30 days", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Quiet("Days logged"); Text("${month.logged}")
-        }
-        Quiet("Missing a day is fine. It simply counts as unknown.")
-    }
     DoctorNotes(month.headache, month.medicine)
-    if (!vm.reminderOn) TextButton(goSettings) { Text("Set an evening reminder") }
+    if (month.logged > 0) Quiet("You logged ${month.logged} of the last 30 days. Missing a day is fine: it counts as unknown.",
+        Modifier.padding(top = 20.dp))
+}
+
+/** The last 14 days as one horizon. A tap opens History. */
+@Composable
+private fun TwoWeeks(vm: LogViewModel, log: Log, today: LocalDate, tap: () -> Unit) {
+    val days = (13L downTo 0L).map { log.status(today.minusDays(it), vm.zone) }
+    fun n(s: DayStatus) = days.count { it == s }
+    val spoken = "Last 14 days: ${n(DayStatus.HEADACHE)} with a headache, ${n(DayStatus.TREATED_EARLY)} treated early, " +
+        "${n(DayStatus.CLEAR)} without a headache, ${n(DayStatus.NOT_LOGGED)} not logged. Open History"
+    Column(Modifier.fillMaxWidth().clickable(onClick = tap)
+        .clearAndSetSemantics { contentDescription = spoken; onClick { tap(); true } }.padding(vertical = 12.dp)) {
+        HorizonStrip(days)
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween) {
+            Quiet(today.minusDays(13).format(DateTimeFormatter.ofPattern("d MMM"))); Quiet("Today")
+        }
+        Quiet(if (days.all { it == DayStatus.NOT_LOGGED }) "Your last two weeks. The line fills in as you log; dots mean nothing was logged."
+              else if (n(DayStatus.HEADACHE) + n(DayStatus.TREATED_EARLY) > 0) "A sun marks an attack. Dots mean nothing was logged."
+              else "Dots mean nothing was logged.", Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun CheckInPart(vm: LogViewModel, c: CheckIn?, day: LocalDate, noAttack: Boolean, tell: (String) -> Unit, open: (String) -> Unit) {
+    if (c != null) return EntryRow("Evening check-in", c.summary(), if (c.quick) "Add detail" else "Change") { open("checkin:$day") }
+    Column(Modifier.padding(18.dp, 14.dp, 18.dp, 18.dp)) {
+        Text("Evening check-in", style = MaterialTheme.typography.titleMedium)
+        Quiet("Best done once the day is nearly over.")
+        Gap(14)
+        MainButton("Start check-in") { open("checkin:$day") }
+        if (noAttack) { Gap(8); SecondButton("No headache, no symptoms today") { vm.saveFine(day); tell("Check-in saved") } }
+    }
+}
+
+fun CheckIn.summary() = when {
+    quick -> "No headache, no symptoms"
+    else -> (if (headache) "Headache" else "No headache") + (stress?.let { ", stress $it out of 10" } ?: "")
+}
+fun Sleep.summary() = "%.1f hours, ".format(hours) + when (awakenings) { 0 -> "slept through"; 1 -> "woke once"; else -> "woke $awakenings times" }
+
+@Composable
+fun SleepRow(s: Sleep?, title: String = "Last night's sleep", onClick: () -> Unit) =
+    EntryRow(title, s?.summary() ?: "Not logged", if (s == null) "Add" else "Change", onClick)
+
+@Composable
+fun AttackRow(vm: LogViewModel, a: Attack, day: LocalDate, onClick: () -> Unit) {
+    val t = Instant.ofEpochMilli(a.startAt).atZone(vm.zone)
+    val time = clockText(t.hour * 60 + t.minute)
+    val from = dateOf(a.startAt, vm.zone)
+    val at = if (from == day) time else "${from.format(DateTimeFormatter.ofPattern("EEE d MMM"))}, $time"
+    if (a.kind == Kind.EARLY) EntryRow("Medicine before any pain", "$at. If pain followed, change it.", "Change", onClick)
+    else EntryRow("Headache", at + (a.severity?.let { ", $it out of 10" } ?: "") + if (a.endAt == null) ". No end logged." else "", "Change", onClick)
 }
 
 /** Two gentle notes, based only on what was logged. Limits: ICHD-3 (10 medicine days, 15 headache days a month). */
 @Composable
 fun DoctorNotes(headacheDays: Int, medicineDays: Int) {
-    if (medicineDays >= 8) Panel {
-        Text("You took headache medicine on $medicineDays of the last 30 days",
-            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.tertiary)
-        Text("Using some headache medicines on 10 or more days a month can itself cause headaches. A doctor or pharmacist can check yours.")
-    }
-    if (headacheDays >= 15) Panel {
-        Text("Headaches on $headacheDays of the last 30 days",
-            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.tertiary)
-        Text("With headaches this often, it's worth seeing a doctor. You can show them your History.")
-    }
+    if (medicineDays >= 8) Note("You took headache medicine on $medicineDays of the last 30 days",
+        "Using some headache medicines on 10 or more days a month can itself cause headaches. A doctor or pharmacist can check yours.")
+    if (headacheDays >= 15) Note("Headaches on $headacheDays of the last 30 days",
+        "With headaches this often, it's worth seeing a doctor. You can show them your History.")
 }
 
-/** Simple drawn icons for the bottom bar. */
 @Composable
-fun TabMark(key: String) {
-    val c = LocalContentColor.current
-    Canvas(Modifier.size(24.dp)) {
-        val line = Stroke(2.dp.toPx())
-        val w = size.width
-        when (key) {
-            "today" -> { drawCircle(c, w * .24f, style = line); drawLine(c, Offset(w * .1f, w * .9f), Offset(w * .9f, w * .9f), 2.dp.toPx()) }
-            "history" -> for (i in 0..2) for (j in 0..2) drawRect(c, Offset(w * (.12f + .28f * i), w * (.12f + .28f * j)), Size(w * .2f, w * .2f))
-            else -> for (i in 0..2) {
-                val y = w * (.22f + .28f * i)
-                drawLine(c, Offset(w * .1f, y), Offset(w * .9f, y), 2.dp.toPx())
-                drawCircle(c, w * .1f, Offset(w * (.3f + .2f * i), y))
-            }
+fun Note(title: String, text: String) {
+    Gap(12)
+    Group(color = MaterialTheme.colorScheme.tertiaryContainer, ink = MaterialTheme.colorScheme.onTertiaryContainer) {
+        Column(Modifier.padding(18.dp, 16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(text, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

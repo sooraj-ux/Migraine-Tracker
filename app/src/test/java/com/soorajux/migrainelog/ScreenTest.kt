@@ -36,6 +36,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -72,7 +73,7 @@ class ScreenTest {
     }
     private fun tap(text: String) { ui.onNodeWithText(text).performScrollTo().performClick(); ui.waitForIdle() }
     private fun pick(label: String) { ui.onNodeWithContentDescription(label).performScrollTo().performClick(); ui.waitForIdle() }
-    private fun saveForm() { ui.onNodeWithText("Save").performClick(); ui.waitForIdle() }
+    private fun saveForm(what: String) { ui.onNodeWithText("Save $what").performClick(); ui.waitForIdle() }
     private fun picture(name: String) = ui.onRoot().captureRoboImage("build/screens/$name.png")
 
     @Test fun oneTapDay() {
@@ -81,35 +82,35 @@ class ScreenTest {
         waitFor { vm.log.value!!.checkIns[today] != null }
         val c = vm.log.value!!.checkIns[today]!!
         assertTrue(c.quick); assertFalse(c.headache); assertEquals("", c.symptoms); assertNull(c.stress)
-        ui.waitForIdle(); ui.onNodeWithText("Logged: no headache and no symptoms.").assertExists()
+        ui.waitForIdle(); ui.onNodeWithText("No headache, no symptoms").assertExists()
     }
 
     @Test fun fullCheckIn() {
         open(); tap("Start check-in")
-        ui.onNodeWithText("Save").assertIsNotEnabled()              // nothing is answered for you
-        pick("Headache: No"); ui.onNodeWithText("Save").assertIsEnabled()
+        ui.onNodeWithText("Save check-in").assertIsNotEnabled()              // nothing is answered for you
+        pick("Headache: No"); ui.onNodeWithText("Save check-in").assertIsEnabled()
         pick("Stress: 6"); tap("Yawning"); tap("Thirst")
         picture("2_checkin")
-        pick("More: Coffee or tea (cups)"); pick("More: Coffee or tea (cups)")
-        picture("2_checkin_lower"); saveForm()
+        pick("More: Coffee or tea"); pick("More: Coffee or tea"); pick("None: Water")
+        picture("2_checkin_lower"); saveForm("check-in")
         waitFor { vm.log.value!!.checkIns[today] != null }
         val c = vm.log.value!!.checkIns[today]!!
-        assertEquals(6, c.stress); assertEquals("yawning thirst", c.symptoms); assertEquals(1, c.caffeine)
-        assertNull(c.alcohol); assertNull(c.mood)                   // unanswered stays unanswered
+        assertEquals(6, c.stress); assertEquals("yawning thirst", c.symptoms); assertEquals(2, c.caffeine)
+        assertEquals(0, c.water); assertNull(c.alcohol); assertNull(c.mood)                   // unanswered stays unanswered
     }
 
     @Test fun headacheOnCheckInLeadsToTheAttackForm() {
-        open(); tap("Start check-in"); pick("Headache: Yes"); saveForm()
+        open(); tap("Start check-in"); pick("Headache: Yes"); saveForm("check-in")
         ui.onNodeWithText("What happened?").assertExists()
     }
 
     @Test fun attackMustSayWhetherPainHadStarted() {
         open(); tap("Log an attack")
-        ui.onNodeWithText("Save").assertIsNotEnabled()
-        pick("What happened: I have or had a headache"); ui.onNodeWithText("Save").assertIsEnabled()
+        ui.onNodeWithText("Save attack").assertIsNotEnabled()
+        pick("What happened: I have or had a headache"); ui.onNodeWithText("Save attack").assertIsEnabled()
         pick("Pain: 6"); picture("3_attack")
-        pick("Medicine: Yes"); ui.onNodeWithText("Save").assertIsNotEnabled()
-        pick("Pain had started: Yes"); picture("3_attack_lower"); saveForm()
+        pick("Medicine: Yes"); ui.onNodeWithText("Save attack").assertIsNotEnabled()
+        pick("Pain had started: Yes"); picture("3_attack_lower"); saveForm("attack")
         waitFor { vm.log.value!!.attacks.isNotEmpty() }
         val a = vm.log.value!!.attacks.single()
         assertEquals(Kind.HEADACHE, a.kind); assertEquals(6, a.severity); assertEquals(true, a.painStarted)
@@ -118,8 +119,8 @@ class ScreenTest {
 
     @Test fun changingAnEntryKeepsTheOldVersion() {
         fill(); open()
-        tap("Early medicine today: did pain follow?")
-        pick("What happened: I have or had a headache"); saveForm()
+        tap("Medicine before any pain")
+        pick("What happened: I have or had a headache"); saveForm("attack")
         waitFor { vm.log.value!!.attacks.first().kind == Kind.HEADACHE }
         val all = runBlocking { db.dao().attacks().first() }.filter { it.uid == "a3" }
         assertEquals(listOf(Kind.EARLY, Kind.HEADACHE), all.map { it.kind })
@@ -132,9 +133,33 @@ class ScreenTest {
         ui.onNode(hasContentDescription("Saturday 19 December: Not logged")).assertExists()
         ui.onNode(hasContentDescription("Wednesday 23 December: Logged, no headache, period started")).assertExists()
         pick("Tuesday 22 December: Headache"); picture("5_history")
-        tap("Change check-in"); ui.onNodeWithText("Cancel").performClick(); ui.waitForIdle()
+        tap("Check-in"); ui.onNodeWithText("Cancel").performClick(); ui.waitForIdle()
         ui.onNodeWithText("Tuesday 22 December").assertExists()     // still on the chosen day
         ui.onNodeWithText("Settings").performClick(); ui.waitForIdle(); picture("6_settings")
+    }
+
+    @Test fun leavingAChangedFormAsksFirst() {
+        open(); tap("Log an attack"); pick("What happened: I have or had a headache")
+        ui.onNodeWithText("Cancel").performClick(); ui.waitForIdle()
+        ui.onNodeWithText("Leave without saving?").assertExists()
+        ui.onNodeWithText("Keep editing").performClick(); ui.waitForIdle()
+        ui.onNodeWithText("Save attack").assertIsEnabled()          // the answer is still there
+    }
+
+    @Test fun sleepForm() {
+        fill(); open(); ui.onNodeWithText("History").performClick(); ui.waitForIdle()
+        pick("Tuesday 22 December: Headache"); tap("Sleep the night before"); picture("8_sleep")
+    }
+
+    /** Small phone, largest usual text size: nothing may be cut off or out of reach. */
+    @Test @Config(qualifiers = "w320dp-h640dp-320dpi") fun smallPhoneLargeText() {
+        RuntimeEnvironment.setFontScale(1.5f); fill(); open(); picture("9_small_today")
+        tap("Start check-in"); picture("9_small_checkin"); pick("Stress: 6"); picture("9_small_stress")
+        pick("More: Water"); picture("9_small_food")
+        ui.onNodeWithText("Cancel").performClick(); ui.waitForIdle(); ui.onNodeWithText("Leave").performClick(); ui.waitForIdle()
+        ui.onNodeWithText("History").performClick(); ui.waitForIdle(); picture("9_small_history")
+        ui.onNodeWithText("Today").performClick(); ui.waitForIdle()
+        tap("Log an attack"); pick("What happened: I have or had a headache"); pick("Pain: 9"); picture("9_small_attack")
     }
 
     @Test @Config(qualifiers = "w411dp-h914dp-night-420dpi") fun darkScreens() {

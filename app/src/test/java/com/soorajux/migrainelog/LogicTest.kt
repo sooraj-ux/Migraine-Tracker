@@ -109,4 +109,12 @@ class LogicTest {
         assertEquals(30, waitUntil(now, 21 * 60).toMinutes())
         assertEquals(24 * 60, waitUntil(now.withHour(21).withMinute(0), 21 * 60).toMinutes())
     }
+
+    @Test fun attacksWithoutAnEndStayOnTodayForThreeDays() {
+        val a = Sample.attacks[0].copy(uid = "open", startAt = Sample.at("2026-12-22T09:00:00"), endAt = null)
+        val log = newestVersions(emptyList(), emptyList(), listOf(a), emptyList())
+        assertEquals(1, log.stillOpen(Sample.at("2026-12-25T21:00:00"), zone).size)
+        assertEquals(0, log.stillOpen(Sample.at("2026-12-26T09:00:00"), zone).size)
+        assertEquals(0, Sample.log.stillOpen(Sample.at("2026-12-23T09:00:00"), zone).size)   // it ended
+    }
 }
