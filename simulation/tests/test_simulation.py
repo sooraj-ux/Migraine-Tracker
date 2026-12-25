@@ -138,3 +138,50 @@ def test_fast_auc_matches_sklearn():
     df["base"] = 0.15
     ref = np.median([roc_auc_score(g.truth_y, g.p) for _, g in df.groupby("user")])
     assert score(df, ["p"], "base").loc["p", "median_auc"] == pytest.approx(ref)
+
+
+# ---- stage 3 -----------------------------------------------------------------------
+
+def test_personal_world_keeps_the_average_and_has_true_zeros():
+    p = simulate_world(WorldParams(n_users=400, n_days=60, active_prob=0.6), seed=1).groupby("user").first()
+    assert 0.3 < (p.true_alcohol == 0).mean() < 0.5
+    assert p.true_alcohol.mean() == pytest.approx(0.40, abs=0.06)
+    base = simulate_world(WorldParams(n_users=5, n_days=60), seed=1)
+    same = simulate_world(WorldParams(n_users=5, n_days=60, active_prob=0.6), seed=1)
+    assert np.allclose(base.stress, same.stress)                  # other draws untouched
+
+
+def test_prodrome_disturbance_touches_only_warning_days():
+    a = simulate_world(SMALL, seed=4)
+    b = simulate_world(replace(SMALL, prodrome_disturbs=True), seed=4)
+    assert (a.onset == b.onset).all()                             # it never causes attacks
+    calm = a.prodrome == 0
+    assert np.allclose(a.awakenings[calm], b.awakenings[calm])
+    assert b.awakenings[~calm].mean() > a.awakenings[~calm].mean() + 0.5
+
+
+def test_offset_undoes_skipped_calm_days():
+    """Dropping calm days with a known probability must not move the estimates."""
+    rng = np.random.default_rng(2)
+    n = 60_000
+    df = pd.DataFrame({"user": rng.integers(0, 20, n), "x": rng.normal(size=n), "in_model": 1})
+    df["y"] = (rng.random(n) < 1 / (1 + np.exp(2 - 0.5 * df.x))).astype(int)
+    q = 1 / (1 + np.exp(-0.8 * df.x))                              # logging depends on x
+    kept = df[(df.y == 1) | (rng.random(n) < q)].assign(offset=lambda d: -np.log(q[d.index]))
+    fixed = fit_logit(kept, ["x"])
+    assert fixed.b[0] == pytest.approx(0.5, abs=0.05)
+    assert fixed.a.mean() == pytest.approx(-2.0, abs=0.08)
+    assert abs(fit_logit(kept.drop(columns="offset"), ["x"]).b[0] - 0.5) > 0.2
+
+
+def test_phone_map_is_the_posterior_peak():
+    from scipy.optimize import minimize
+    from migsim.phone import map_fit
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(2, 300, 7))
+    X[:, :, 0] = 1
+    y = (rng.random((2, 300)) < 0.15).astype(float)
+    mu, sd = np.r_[-2, np.zeros(6)], np.full(7, 0.5)
+    b, lap, _ = map_fit(X, y, np.zeros((2, 300)), np.ones((2, 300)), mu, sd)
+    f = lambda v: -(y[1] * (X[1] @ v) - np.logaddexp(0, X[1] @ v)).sum() + 0.5 * (((v - mu) / sd) ** 2).sum()  # noqa: E731
+    assert np.allclose(minimize(f, mu, method="BFGS", options=dict(gtol=1e-7)).x, b[1], atol=1e-4)

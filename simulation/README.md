@@ -11,7 +11,7 @@ python -m pip install -r requirements.txt
 python run_experiment.py            # 20 seeds x 200 people x 1 year, ~6 min on 2 cores
 python run_experiment.py --seeds 4  # quick look
 python run_experiment.py --summarise-only   # rebuild summary.md from saved CSVs
-python -m pytest -q                 # 12 sanity checks, ~4 s
+python -m pytest -q                 # 16 sanity checks, ~5 s
 ```
 
 The full tables are in `results/summary.md`; every fitted number per seed is in the
@@ -117,6 +117,6 @@ removes this completely. With perfect logging, v2 equals the oracle exactly.
 - "Usual sleep" is a running mean, so even perfect data reads sleep deviation a
   little low (0.28 vs 0.30). Compare pipelines with the oracle, not the raw truth.
 
-## Next: stage 3
-Hierarchical PyMC model with random slopes; time-to-first-finding per person under
-the ROPE rule; prodrome-disturbs-sleep and wrong-λ stress tests; an on-phone refit.
+## Stage 3
+Done: personal trigger effects, waiting time, the on-phone model and stress tests.
+See [STAGE3.md](STAGE3.md).

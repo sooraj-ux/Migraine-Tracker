@@ -12,7 +12,7 @@ The science and the model are described in the design doc
 
 | Folder | Status | What |
 |---|---|---|
-| `simulation/` | ✅ stage 2 done (v2.1, 20 seeds) | Python simulation that tests the model's data rules before any app code (doc section 6). See `simulation/README.md` for results. |
+| `simulation/` | ✅ stages 2 and 3 done | Python simulation that tests the model's data rules before any app code (doc section 6). See `simulation/README.md` (stage 2) and `simulation/STAGE3.md` (stage 3). |
 | `app/` | planned | Android app (Kotlin) |
 | `backend/` | maybe | only if cross-user pooling is needed; the weekly refit runs on the phone by default |
 

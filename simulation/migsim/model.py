@@ -54,16 +54,17 @@ class FittedLogit:
         X = df[self.cols].to_numpy(float) if self.cols else np.zeros((len(df), 0))
         y = df["y"].to_numpy(float)
         wt = df["weight"].to_numpy(float) if "weight" in df else np.ones(len(df))
+        off = df["offset"].to_numpy(float) if "offset" in df else np.zeros(len(df))
         U, K = len(self.users), X.shape[1]
         a, b = np.full(U, -2.5), np.zeros(K)
 
         def loglik(a, b):
-            eta = a[u] + X @ b
+            eta = off + a[u] + X @ b
             return np.sum(wt * (y * eta - np.logaddexp(0, eta))) - 0.5 * self.ridge * (a @ a)
 
         ll = loglik(a, b)
         for _ in range(max_iter):
-            p = expit(a[u] + X @ b)
+            p = expit(off + a[u] + X @ b)
             w = wt * p * (1 - p)
             r = wt * (y - p)
             g_a = np.bincount(u, r, U) - self.ridge * a
@@ -138,6 +139,18 @@ def add_logging_weights(v2: pd.DataFrame, train_mask=None) -> pd.DataFrame:
     not all of the bias.
     """
     v2 = v2.copy()
+    p = checkin_probability(v2, train_mask)
+    calm_known = (v2["event_logged_next"] == 0).to_numpy()
+    v2["weight"] = np.where(calm_known, 1.0 / np.clip(p, 0.05, 1.0), 1.0)
+    return v2
+
+
+def checkin_probability(v2: pd.DataFrame, train_mask=None) -> np.ndarray:
+    """P(check-in tomorrow | today's stress, today's symptoms, person), per row.
+
+    Fitted on all checked-in days with no attack event logged the next day; the
+    outcome is "checked in tomorrow" (1) or "skipped" (0).
+    """
     rows = (v2["checkin_today"] == 1) & (v2["event_logged_next"] == 0)
     if train_mask is not None:
         rows &= train_mask
@@ -147,8 +160,20 @@ def add_logging_weights(v2: pd.DataFrame, train_mask=None) -> pd.DataFrame:
     p = np.ones(len(v2))
     ok = v2["user"].isin(prop.users).to_numpy() & v2["stress_today"].notna().to_numpy()
     p[ok] = expit(prop.predict_logit(v2[ok]))
-    calm_known = (v2["event_logged_next"] == 0).to_numpy()
-    v2["weight"] = np.where(calm_known, 1.0 / np.clip(p, 0.05, 1.0), 1.0)
+    return p
+
+
+def add_logging_offset(v2: pd.DataFrame, train_mask=None) -> pd.DataFrame:
+    """The same correction as an OFFSET instead of weights (stage 3).
+
+    Attack days are kept whatever happens; a calm day is kept only with
+    probability q. Among kept days the odds of an attack are therefore 1/q times
+    too high, i.e. the log-odds are shifted by -log(q). Putting that known shift
+    into the model gives an ordinary likelihood, so Bayesian fits stay valid
+    (weights would pretend there are more days of data than there are).
+    """
+    v2 = v2.copy()
+    v2["offset"] = -np.log(np.clip(checkin_probability(v2, train_mask), 0.05, 1.0))
     return v2
 
 

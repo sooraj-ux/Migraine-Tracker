@@ -81,6 +81,20 @@ class WorldParams:
     spell_alcohol_add: float = 0.2  # extra daily chance of alcohol
     spell_sleep_sd: float = 1.6    # sleep varies more (normal: 0.9 h)
 
+    # ---- stage 3: people really differ (off by default) ------------------------
+    # Each trigger (and the menstrual window) affects a given person with this
+    # probability; otherwise its true effect for them is exactly 0. Active effects
+    # are divided by the same number, so the population AVERAGE stays the same.
+    active_prob: float = 1.0
+
+    # ---- stage 3: the warning phase disturbs sleep and stress (off by default) --
+    # On a day with a noticeable prodrome the coming attack itself causes extra
+    # awakenings, odd sleep and higher stress. These extras do NOT cause attacks.
+    prodrome_disturbs: bool = False
+    disturb_awakenings: float = 1.0   # mean number of extra awakenings
+    disturb_sleep_h: float = 1.0      # hours too long or too short (random sign)
+    disturb_stress: float = 1.5       # points added to that day's stress
+
 
 @dataclass
 class ObsParams:

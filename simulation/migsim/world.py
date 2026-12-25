@@ -97,6 +97,17 @@ def _hidden_spells(n, x, rng, p: WorldParams):
     return spell
 
 
+def _disturb(x, prodrome, sleep_mean, rng, p: WorldParams):
+    """Reverse causation: the coming attack disturbs the day before it."""
+    n = len(prodrome)
+    on = prodrome.astype(float)
+    x["awakenings"] = x["awakenings"] + on * rng.poisson(p.disturb_awakenings, n)
+    x["sleep_hours"] = x["sleep_hours"] + on * p.disturb_sleep_h * rng.choice([-1.0, 1.0], n)
+    x["sleep_dev"] = np.abs(x["sleep_hours"] - sleep_mean)
+    x["stress"] = np.clip(np.round(x["stress"] + on * p.disturb_stress), 0, 10)
+    x["letdown"] = np.maximum(0.0, np.r_[0.0, -np.diff(x["stress"])])
+
+
 def _cycle_window(n, rng, p: WorldParams):
     """1 on days -2..+3 around a period start (natural cycles), else 0."""
     if rng.random() >= p.frac_natural_cycle:
@@ -122,12 +133,17 @@ def simulate_world(p: WorldParams | None = None, seed: int = 0) -> pd.DataFrame:
         x = _exposures(n, rng, p)
         spell = (_hidden_spells(n, x, np.random.default_rng([seed, i, 7]), p)
                  if p.hidden_spells else np.zeros(n))
-        x.pop("sleep_mean")
+        sleep_mean = x.pop("sleep_mean")
         cycle, cycle_type = _cycle_window(n, rng, p)
         alpha = rng.normal(p.alpha_mean, p.alpha_sd)
 
         # Personal slopes (truth has random slopes around the population mean).
         betas = {k: rng.normal(b, abs(b) * p.slope_sd_frac) for k, (b, _) in p.triggers.items()}
+        gamma = p.gamma_cycle
+        if p.active_prob < 1:       # own random stream: other draws stay unchanged
+            on = np.random.default_rng([seed, i, 11]).random(len(betas) + 1) < p.active_prob
+            betas = {k: b * a / p.active_prob for (k, b), a in zip(betas.items(), on)}
+            gamma = gamma * on[-1] / p.active_prob
         loads = {k: ewma(x[k], lam) for k, (_, lam) in p.triggers.items()}
         poor_sleep = (x["awakenings"] >= 3).astype(float)
 
@@ -142,7 +158,7 @@ def simulate_world(p: WorldParams | None = None, seed: int = 0) -> pd.DataFrame:
                 # Inside the 48 h window: the same attack may come back, but no new one.
                 recur[t] = rng.random() < p.p_recurrence
                 continue
-            eta = alpha + gamma_term(p, cycle[t]) + f_days_since(d, p)
+            eta = alpha + gamma * cycle[t] + f_days_since(d, p)
             eta += sum(betas[k] * loads[k][t - 1] for k in betas)
             eta += p.beta_drop_x_poor_sleep * x["pressure_drop"][t - 1] * poor_sleep[t - 1]
             eta += p.spell_risk * spell[t - 1]     # unmeasured; 0 unless spells are on
@@ -156,16 +172,17 @@ def simulate_world(p: WorldParams | None = None, seed: int = 0) -> pd.DataFrame:
         symptoms = rng.binomial(9, p.baseline_symptom_p, n)
         symptoms = np.where(prodrome, 1 + rng.binomial(8, p.prodrome_symptom_p, n), symptoms)
 
+        if p.prodrome_disturbs:
+            _disturb(x, prodrome, sleep_mean, np.random.default_rng([seed, i, 13]), p)
+
         df = pd.DataFrame({
             "user": i, "day": np.arange(n), "cycle_type": cycle_type,
             **x, "cycle_window": cycle, "symptoms": symptoms, "prodrome": prodrome.astype(int),
             "onset": onset, "recurrence": recur, "days_since": days_since,
             "spell": spell.astype(int),
+            **{f"true_{k}": b for k, b in betas.items()}, "true_cycle": gamma,
         })
         rows.append(df)
 
     return pd.concat(rows, ignore_index=True)
 
-
-def gamma_term(p: WorldParams, cycle_value):
-    return p.gamma_cycle * cycle_value
