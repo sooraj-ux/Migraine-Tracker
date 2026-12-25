@@ -2,8 +2,11 @@ package com.soorajux.migrainelog.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -68,14 +71,13 @@ fun CheckInScreen(vm: LogViewModel, log: Log, day: LocalDate, done: (String?) ->
         Question("Stress") { Scale(0, 10, "none", "worst", stress, "Stress") { stress = it } }
         Question("Did you notice any of these?") {
             val on = symptoms?.split(" ")?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
-            Grid(SYMPTOMS, 2) { (key, label), m ->
-                Cell(label, key in on, null, m, left = true) {
+            Grid(SYMPTOMS + ("" to "None of these"), 2) { (key, label), m ->
+                if (key == "") Cell(label, symptoms == "", null, m, left = true) { symptoms = if (symptoms == "") null else "" }
+                else Cell(label, key in on, null, m, left = true) {
                     symptoms = SYMPTOMS.map { it.first }.filter { it in (if (key in on) on - key else on + key) }
                         .joinToString(" ").ifEmpty { null }
                 }
             }
-            Gap(8)
-            Cell("None of these", symptoms == "", null, Modifier.fillMaxWidth()) { symptoms = if (symptoms == "") null else "" }
         }
         Question("Mood") { Scale(1, 5, "low", "good", mood, "Mood") { mood = it } }
         Question("Food and drink today") {
@@ -220,9 +222,9 @@ private fun UrgentHelp() = Column(Modifier.padding(top = 28.dp)) {
 @Composable
 private fun Moment(vm: LogViewModel, at: Long, onChange: (Long) -> Unit) {
     val t = Instant.ofEpochMilli(at).atZone(vm.zone)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DateTile(t.toLocalDate(), Modifier.weight(1f)) { onChange(t.with(it).toInstant().toEpochMilli()) }
+    Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+        DateTile(t.toLocalDate(), Modifier.weight(1f).fillMaxHeight()) { onChange(t.with(it).toInstant().toEpochMilli()) }
         val m = t.hour * 60 + t.minute
-        TimeTile(m, m, Modifier.weight(1f)) { onChange(t.withHour(it / 60).withMinute(it % 60).toInstant().toEpochMilli()) }
+        TimeTile(m, m, Modifier.weight(1f).fillMaxHeight()) { onChange(t.withHour(it / 60).withMinute(it % 60).toInstant().toEpochMilli()) }
     }
 }

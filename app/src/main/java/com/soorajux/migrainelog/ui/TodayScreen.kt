@@ -43,7 +43,7 @@ fun TodayScreen(vm: LogViewModel, log: Log, inner: PaddingValues, goTab: (String
 
     // An attack comes first: someone in pain should not have to look for the button.
     Gap(24)
-    MainButton("Log an attack", Modifier.heightIn(min = 72.dp), colors = ButtonDefaults.buttonColors(
+    MainButton("Log an attack", Modifier.heightIn(min = 72.dp), big = true, colors = ButtonDefaults.buttonColors(
         MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)) { open("newattack:$day") }
 
     if (attacks.isNotEmpty() || stillOn.isNotEmpty()) {

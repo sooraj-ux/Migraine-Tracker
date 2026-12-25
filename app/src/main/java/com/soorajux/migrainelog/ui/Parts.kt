@@ -145,9 +145,9 @@ fun Question(text: String, help: String? = null, content: @Composable ColumnScop
 
 @Composable
 fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true,
-               colors: ButtonColors = ButtonDefaults.buttonColors(), onClick: () -> Unit) =
+               big: Boolean = false, colors: ButtonColors = ButtonDefaults.buttonColors(), onClick: () -> Unit) =
     Button(onClick, modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled, shape = ROUND, colors = colors) {
-        Text(text, textAlign = TextAlign.Center) }
+        Text(text, textAlign = TextAlign.Center, style = if (big) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge) }
 
 @Composable
 fun SecondButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
@@ -183,6 +183,7 @@ fun EntryRow(title: String, detail: String?, action: String, onClick: () -> Unit
 fun Cell(text: String, on: Boolean, spoken: String?, modifier: Modifier = Modifier, within: Boolean = false,
          pain: Boolean = false, left: Boolean = false, onTap: () -> Unit) {
     val c = MaterialTheme.colorScheme
+    val short = text.length <= 3          // "10" must stay on one line, also with large text
     val back by animateColorAsState(when {
         on -> if (pain) c.tertiary else c.primary
         within -> if (pain) c.tertiaryContainer else c.primaryContainer
@@ -196,9 +197,9 @@ fun Cell(text: String, on: Boolean, spoken: String?, modifier: Modifier = Modifi
     Box(modifier.clip(CELL).background(back).border(1.dp, if (on || within) Color.Transparent else c.outline, CELL)
         .toggleable(on, role = Role.Checkbox) { onTap() }
         .then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier)
-        .heightIn(min = 52.dp).padding(horizontal = if (left) 16.dp else 6.dp, vertical = 8.dp),
+        .heightIn(min = 52.dp).padding(horizontal = if (left) 14.dp else if (short) 1.dp else 6.dp, vertical = 8.dp),
         if (left) Alignment.CenterStart else Alignment.Center) {
-        Text(text, color = ink, textAlign = if (left) TextAlign.Start else TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        Text(text, color = ink, softWrap = !short, textAlign = if (left) TextAlign.Start else TextAlign.Center, style = MaterialTheme.typography.labelLarge)
     }
 }
 

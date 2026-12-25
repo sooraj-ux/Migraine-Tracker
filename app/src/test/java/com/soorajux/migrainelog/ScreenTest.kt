@@ -148,7 +148,8 @@ class ScreenTest {
 
     @Test fun sleepForm() {
         fill(); open(); ui.onNodeWithText("History").performClick(); ui.waitForIdle()
-        pick("Tuesday 22 December: Headache"); tap("Sleep the night before"); picture("8_sleep")
+        pick("Tuesday 22 December: Headache"); ui.onNodeWithText("Days logged").performScrollTo(); picture("5_history_lower")
+        tap("Sleep the night before"); picture("8_sleep")
     }
 
     /** Small phone, largest usual text size: nothing may be cut off or out of reach. */
@@ -160,6 +161,7 @@ class ScreenTest {
         ui.onNodeWithText("History").performClick(); ui.waitForIdle(); picture("9_small_history")
         ui.onNodeWithText("Today").performClick(); ui.waitForIdle()
         tap("Log an attack"); pick("What happened: I have or had a headache"); pick("Pain: 9"); picture("9_small_attack")
+        ui.onNodeWithText("When to get urgent medical help").performScrollTo(); picture("9_small_urgent")
     }
 
     @Test @Config(qualifiers = "w411dp-h914dp-night-420dpi") fun darkScreens() {

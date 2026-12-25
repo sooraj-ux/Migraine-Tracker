@@ -26,7 +26,7 @@ import com.soorajux.migrainelog.logic.DayStatus
 fun DrawScope.horizon(s: DayStatus, line: Color, sun: Color, faint: Color) {
     val y = size.height - 4.dp.toPx()
     val thick = 2.5.dp.toPx()
-    val r = minOf(size.width * .36f, y - thick)
+    val r = minOf(size.width * .46f, y - thick)
     val middle = size.width / 2
     if (s == DayStatus.NOT_LOGGED) {
         for (i in 0..2) drawCircle(faint, 1.25.dp.toPx(), Offset(size.width * (i + .5f) / 3, y))
@@ -51,7 +51,7 @@ fun DayMark(s: DayStatus, modifier: Modifier) {
 
 @Composable
 fun HorizonStrip(days: List<DayStatus>, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth()) {
-    for (s in days) DayMark(s, Modifier.weight(1f).height(26.dp))
+    for (s in days) DayMark(s, Modifier.weight(1f).height(28.dp))
 }
 
 /** Icons for the bottom bar, all drawn with the same 2 dp line. */

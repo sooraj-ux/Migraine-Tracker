@@ -72,7 +72,7 @@ fun HistoryScreen(vm: LogViewModel, log: Log, inner: PaddingValues, open: (Strin
     Gap(4)
     val lead = month.atDay(1).dayOfWeek.value - 1
     val cells = List<LocalDate?>(lead) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
-    for (week in cells.chunked(7)) Row(Modifier.padding(bottom = 4.dp)) {
+    for (week in cells.chunked(7)) Row(Modifier.padding(bottom = 12.dp)) {
         for (d in week) if (d == null || d > today) FutureCell(d, Modifier.weight(1f)) else
             DayCell(d, log.status(d, vm.zone), d in log.periods && vm.trackPeriods, d.toString() == picked, d == today, Modifier.weight(1f)) {
                 picked = d.toString()
@@ -105,7 +105,7 @@ private fun Line(name: String, value: String) = Row(Modifier.fillMaxWidth().padd
     Text(name, Modifier.weight(1f)); Text(value, style = MaterialTheme.typography.titleMedium) }
 
 @Composable
-private fun FutureCell(d: LocalDate?, modifier: Modifier) = Box(modifier.heightIn(min = 58.dp).padding(top = 6.dp), Alignment.TopCenter) {
+private fun FutureCell(d: LocalDate?, modifier: Modifier) = Box(modifier.heightIn(min = 54.dp).padding(top = 6.dp), Alignment.TopCenter) {
     if (d != null) Text("${d.dayOfMonth}", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium)
 }
 
@@ -113,7 +113,7 @@ private fun FutureCell(d: LocalDate?, modifier: Modifier) = Box(modifier.heightI
 private fun DayCell(d: LocalDate, s: DayStatus, period: Boolean, picked: Boolean, today: Boolean, modifier: Modifier, tap: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val pill = RoundedCornerShape(9.dp)
-    Column(modifier.heightIn(min = 58.dp).clickable(onClick = tap)
+    Column(modifier.heightIn(min = 54.dp).clickable(onClick = tap)
         .clearAndSetSemantics {
             contentDescription = "${d.pretty()}: ${WORDS[s]}" + if (period) ", period started" else ""
             selected = picked; onClick { tap(); true }
@@ -124,7 +124,7 @@ private fun DayCell(d: LocalDate, s: DayStatus, period: Boolean, picked: Boolean
                 .widthIn(min = 32.dp).padding(horizontal = 5.dp, vertical = 4.dp),
             color = if (picked) c.onPrimary else c.onSurface, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
             style = if (picked || today) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
-        DayMark(s, Modifier.fillMaxWidth().height(24.dp))
+        DayMark(s, Modifier.fillMaxWidth().height(22.dp))
     }
 }
 

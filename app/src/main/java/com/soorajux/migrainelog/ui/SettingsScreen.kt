@@ -75,6 +75,7 @@ fun SettingsScreen(vm: LogViewModel, inner: PaddingValues) = Page(inner) {
 
     SectionTitle("About", Modifier.padding(top = 24.dp, bottom = 6.dp))
     Text("This app keeps a diary. It doesn't diagnose or predict anything, and it doesn't replace a doctor.")
+    Quiet("Letters: Atkinson Hyperlegible Next, under the SIL Open Font License.", Modifier.padding(top = 8.dp))
 
     if (askDelete) AlertDialog(onDismissRequest = { askDelete = false }, title = { Text("Delete all your data?") },
         text = { Text("Every entry on this phone will be removed. This can't be undone.") },

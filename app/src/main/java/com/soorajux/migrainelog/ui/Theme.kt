@@ -62,8 +62,7 @@ private val Legible = FontFamily(
     Font(R.font.hyperlegible_bold, FontWeight.Bold),
 )
 private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
-    fontFamily = Legible, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp,
-    fontFeatureSettings = "tnum")          // numbers of equal width, so columns line up
+    fontFamily = Legible, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp)
 
 private val Type = Typography().let { m ->
     m.copy(
