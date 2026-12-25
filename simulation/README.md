@@ -1,7 +1,7 @@
 # Simulation: testing the model's data rules before building the app
 
 This folder carries out **section 6** of the design doc
-(`migraine-prediction-science-and-model.md`, now v2.1). We invent a world where we
+([`docs/design.md`](../docs/design.md), v2.1). We invent a world where we
 *know* the true trigger effects. Then we damage the data the way real app users
 would, and check which pipeline gets the truth back. v2.1 repeats everything over
 20 random seeds, so we can tell real differences from luck.

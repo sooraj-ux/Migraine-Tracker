@@ -2,6 +2,8 @@
 # builds an APK you can install on your phone (Actions > latest run > Artifacts).
 name: App
 on:
+  pull_request:
+  workflow_dispatch:
   push:
     paths: ["app/**", "gradle/**", "*.kts", "gradle.properties", ".github/workflows/app.yml", "simulation/migsim/**", "simulation/tests/**"]
 permissions:
@@ -39,7 +41,7 @@ jobs:
         with: { name: migraine-log-apk, path: migraine-log-test.apk }
       # The branch "test-build" always holds just the newest APK and screen pictures.
       - name: Save the APK and pictures to the test-build branch
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           mkdir out && cp -r app/build/screens out/ 2>/dev/null || true
           cp migraine-log-test.apk out/ 2>/dev/null || true
