@@ -1,0 +1,40 @@
+# Makes a release page with the newest tested APK. It only runs when someone with write
+# access presses the button: Actions > Release > Run workflow.
+name: Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Publish the APK from the test-build branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The test-build branch says which commit its APK was built from.
+          sha=$(git show origin/test-build:README.md | grep -oE '[0-9a-f]{40}')
+          version=$(git show "$sha:app/build.gradle.kts" | sed -nE 's/.*versionName = "([^"]+)".*/\1/p')
+          test -n "$version"
+          # Point the release at the newest commit if the app itself hasn't changed since that
+          # build, so the source download also has the current licence and README.
+          target=$sha
+          if git diff --quiet "$sha" HEAD -- app gradle gradle.properties build.gradle.kts settings.gradle.kts; then target=$(git rev-parse HEAD); fi
+          file="migraine-log-$version-test.apk"
+          git show origin/test-build:migraine-log-test.apk > "$file"
+          cat > notes.md <<EOF
+          Early test version. It keeps a migraine diary. It does not diagnose or predict anything, and it does not replace a doctor.
+
+          **To install:** on an Android phone (Android 8 or newer), download \`$file\` below, open it and allow the install. If you have an older test version, install over it and don't uninstall first, so your entries stay.
+
+          The app has no internet permission: entries stay on your phone unless you export them.
+
+          Test builds are signed with a key that is public in this repository, so install them only from this page. SHA-256 of the APK: \`$(sha256sum "$file" | cut -d' ' -f1)\`
+          EOF
+          gh release create "v$version" "$file" --target "$target" --prerelease \
+            --title "Migraine Log $version (test version)" --notes-file notes.md

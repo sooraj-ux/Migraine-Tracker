@@ -39,7 +39,7 @@ That is why the first release only keeps a diary and shows no risk score.
 | [`docs/design.md`](docs/design.md) | the science, the model and the safety rules |
 
 ## Try it
-**App:** the newest test APK is on the [`test-build`](../../tree/test-build) branch. Test builds are
+**App:** download the newest test APK from the [releases page](../../releases). Test builds are
 signed with a key that is public in this repository, so anyone could sign a look-alike:
 install them only from here, and don't rely on them for your only medical record.
 To build it yourself, open this folder in Android Studio, or run `./gradlew assembleDebug`.
@@ -56,3 +56,8 @@ python run_experiment.py --seeds 4
 Bug reports, corrections to the science and better ideas are welcome. Please **don't post
 your own health entries or export files** in issues; describe the problem with made-up data.
 Every pull request runs the app and Python tests automatically.
+
+## Licence
+[GPL-3.0](LICENSE): you may use, change and share this, and versions you distribute must stay
+open under the same licence. The typeface, Atkinson Hyperlegible Next, has its own
+[SIL Open Font License](app/src/main/assets/Atkinson-Hyperlegible-Next-OFL.txt).
