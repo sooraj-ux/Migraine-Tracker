@@ -41,7 +41,7 @@ jobs:
         with: { name: migraine-log-apk, path: migraine-log-test.apk }
       # The branch "test-build" always holds just the newest APK and screen pictures.
       - name: Save the APK and pictures to the test-build branch
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/app-logging')
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           mkdir out && cp -r app/build/screens out/ 2>/dev/null || true
           cp migraine-log-test.apk out/ 2>/dev/null || true
@@ -49,7 +49,7 @@ jobs:
           echo "Built from ${{ github.sha }}" > out/README.md
           cd out && git init -q -b test-build && git add -A
           git -c user.name=github-actions -c user.email=github-actions@github.com commit -qm "Test build of ${{ github.sha }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" test-build:${{ github.ref_name == 'main' && 'test-build' || 'test-preview' }}
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" test-build
   python:
     runs-on: ubuntu-latest
     timeout-minutes: 15
