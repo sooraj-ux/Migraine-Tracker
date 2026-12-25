@@ -1,6 +1,6 @@
-attack,entered_at,kind,start,end,severity,aura,medicine,medicine_name,pain_started,helped,deleted
-a1,2026-12-22T09:30:00+05:30,headache,2026-12-22T09:00:00+05:30,,,,0,,,,0
-a1,2026-12-22T18:00:00+05:30,headache,2026-12-22T09:00:00+05:30,2026-12-22T17:00:00+05:30,7,0,1,"Sumatriptan, 50 mg",1,partly,0
-a2,2026-12-20T12:00:00+05:30,headache,2026-12-20T11:00:00+05:30,,3,,0,,,,0
-a2,2026-12-20T12:05:00+05:30,headache,2026-12-20T11:00:00+05:30,,3,,0,,,,1
-a3,2026-12-25T18:10:00+05:30,treated_before_pain,2026-12-25T18:00:00+05:30,,,,1,,0,yes,0
+attack,entered_at,kind,start,end,severity,aura,medicine,medicine_name,pain_started,helped,deleted,start_known
+a1,2026-12-22T09:30:00+05:30,headache,2026-12-22T09:00:00+05:30,,,,0,,,,0,1
+a1,2026-12-22T18:00:00+05:30,headache,2026-12-22T09:00:00+05:30,2026-12-22T17:00:00+05:30,7,0,1,"Sumatriptan, 50 mg",1,partly,0,1
+a2,2026-12-20T12:00:00+05:30,headache,2026-12-20T11:00:00+05:30,,3,,0,,,,0,1
+a2,2026-12-20T12:05:00+05:30,headache,2026-12-20T11:00:00+05:30,,3,,0,,,,1,1
+a3,2026-12-25T18:10:00+05:30,treated_before_pain,2026-12-25T18:00:00+05:30,,,,1,,0,yes,0,1

@@ -1,5 +1,6 @@
 package com.soorajux.migrainelog.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -28,6 +29,10 @@ data class CheckIn(
     val alcohol: Int? = null,        // drinks
     val skippedMeal: Boolean? = null,
     val water: Int? = null,          // glasses
+    /** Only asked when an earlier attack has no end: is today's headache still that one? */
+    val sameAttack: Boolean? = null,
+    /** Undone or removed: the day counts as not logged again. */
+    @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
 )
 
 /** The night that ENDED on `day`. Times are minutes after midnight. */
@@ -68,6 +73,8 @@ data class Attack(
     val painStarted: Boolean? = null, // "Had the pain started when you took it?"
     val helped: String? = null,       // yes / partly / no
     val deleted: Boolean = false,
+    /** false = "Not sure of the time". Then only the day of startAt is real; its clock time is just 4 am. */
+    @ColumnInfo(defaultValue = "1") val startKnown: Boolean = true,
 )
 
 /** First day of a period. Tapping it off adds a row with deleted = true. */

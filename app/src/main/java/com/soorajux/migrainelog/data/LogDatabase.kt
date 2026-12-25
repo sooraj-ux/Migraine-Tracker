@@ -1,6 +1,7 @@
 package com.soorajux.migrainelog.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
@@ -24,7 +25,9 @@ abstract class LogDao {
     @Query("SELECT * FROM attacks ORDER BY enteredAt, id") abstract fun attacks(): Flow<List<Attack>>
     @Query("SELECT * FROM periods ORDER BY enteredAt, id") abstract fun periods(): Flow<List<Period>>
 
-    @Query("SELECT COUNT(*) FROM checkins WHERE day = :day") abstract suspend fun countCheckIns(day: String): Int
+    /** 1 if the newest version of that day's check-in still stands, else 0. */
+    @Query("SELECT COUNT(*) FROM (SELECT deleted FROM checkins WHERE day = :day ORDER BY enteredAt DESC, id DESC LIMIT 1) WHERE deleted = 0")
+    abstract suspend fun countCheckIns(day: String): Int
 
     @Query("DELETE FROM checkins") abstract suspend fun clearCheckIns()
     @Query("DELETE FROM sleep") abstract suspend fun clearSleep()
@@ -37,7 +40,8 @@ abstract class LogDao {
     }
 }
 
-@Database(entities = [CheckIn::class, Sleep::class, Attack::class, Period::class], version = 1)
+@Database(entities = [CheckIn::class, Sleep::class, Attack::class, Period::class], version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)])     // 2 only adds columns; every old entry stays
 abstract class LogDatabase : RoomDatabase() {
     abstract fun dao(): LogDao
 

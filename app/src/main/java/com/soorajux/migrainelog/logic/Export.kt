@@ -30,10 +30,10 @@ private fun csv(header: String, rows: List<List<Any?>>) =
     (listOf(header) + rows.map { r -> r.joinToString(",") { cell(it) } }).joinToString("\n", postfix = "\n")
 
 fun checkInsCsv(x: List<CheckIn>) = csv(
-    "day,entered_at,quick,headache,stress,mood,symptoms,caffeine,alcohol,skipped_meal,water",
+    "day,entered_at,quick,headache,stress,mood,symptoms,caffeine,alcohol,skipped_meal,water,same_attack,deleted",
     x.map {
         listOf(it.day, time(it.enteredAt, it.zone), it.quick, it.headache, it.stress, it.mood,
-            it.symptoms?.ifEmpty { "none" }, it.caffeine, it.alcohol, it.skippedMeal, it.water)
+            it.symptoms?.ifEmpty { "none" }, it.caffeine, it.alcohol, it.skippedMeal, it.water, it.sameAttack, it.deleted)
     },
 )
 
@@ -43,10 +43,10 @@ fun sleepCsv(x: List<Sleep>) = csv(
 )
 
 fun attacksCsv(x: List<Attack>) = csv(
-    "attack,entered_at,kind,start,end,severity,aura,medicine,medicine_name,pain_started,helped,deleted",
+    "attack,entered_at,kind,start,end,severity,aura,medicine,medicine_name,pain_started,helped,deleted,start_known",
     x.map {
         listOf(it.uid, time(it.enteredAt, it.zone), it.kind, time(it.startAt, it.zone), time(it.endAt, it.zone),
-            it.severity, it.aura, it.medicine, it.medicineName, it.painStarted, it.helped, it.deleted)
+            it.severity, it.aura, it.medicine, it.medicineName, it.painStarted, it.helped, it.deleted, it.startKnown)
     },
 )
 

@@ -25,7 +25,7 @@ import com.soorajux.migrainelog.logic.DayStatus
 import com.soorajux.migrainelog.logic.Log
 import com.soorajux.migrainelog.logic.attacksOn
 import com.soorajux.migrainelog.logic.counts
-import com.soorajux.migrainelog.logic.dateOf
+import com.soorajux.migrainelog.logic.day
 import com.soorajux.migrainelog.logic.status
 import com.soorajux.migrainelog.logic.stillOpen
 import java.time.Instant
@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 fun TodayScreen(vm: LogViewModel, log: Log, inner: PaddingValues, goTab: (String) -> Unit,
-                tell: (String) -> Unit, open: (String) -> Unit) = Page(inner) {
+                tell: (String, () -> Unit) -> Unit, open: (String) -> Unit) = Page(inner) {
     val day = vm.today()
     val attacks = log.attacksOn(day, vm.zone)
     val stillOn = log.stillOpen(vm.now(), vm.zone).filter { it !in attacks }
@@ -93,14 +93,14 @@ private fun TwoWeeks(vm: LogViewModel, log: Log, today: LocalDate, tap: () -> Un
 }
 
 @Composable
-private fun CheckInPart(vm: LogViewModel, c: CheckIn?, day: LocalDate, noAttack: Boolean, tell: (String) -> Unit, open: (String) -> Unit) {
+private fun CheckInPart(vm: LogViewModel, c: CheckIn?, day: LocalDate, noAttack: Boolean, tell: (String, () -> Unit) -> Unit, open: (String) -> Unit) {
     if (c != null) return EntryRow("Evening check-in", c.summary(), if (c.quick) "Add detail" else "Change") { open("checkin:$day") }
     Column(Modifier.padding(18.dp, 14.dp, 18.dp, 18.dp)) {
         Text("Evening check-in", style = MaterialTheme.typography.titleMedium)
         Quiet("Best done once the day is nearly over.")
         Gap(14)
         MainButton("Start check-in") { open("checkin:$day") }
-        if (noAttack) { Gap(8); SecondButton("No headache, no symptoms today") { vm.saveFine(day); tell("Check-in saved") } }
+        if (noAttack) { Gap(12); SecondButton("No headache, no symptoms today") { vm.saveFine(day); tell("Check-in saved") { vm.removeCheckIn(day) } } }
     }
 }
 
@@ -117,9 +117,10 @@ fun SleepRow(s: Sleep?, title: String = "Last night's sleep", onClick: () -> Uni
 @Composable
 fun AttackRow(vm: LogViewModel, a: Attack, day: LocalDate, onClick: () -> Unit) {
     val t = Instant.ofEpochMilli(a.startAt).atZone(vm.zone)
-    val time = clockText(t.hour * 60 + t.minute)
-    val from = dateOf(a.startAt, vm.zone)
-    val at = if (from == day) time else "${from.format(DateTimeFormatter.ofPattern("EEE d MMM"))}, $time"
+    val from = a.day(vm.zone)
+    val time = if (!a.startKnown) "time not known"
+        else clockText(t.hour * 60 + t.minute) + if (t.toLocalDate() != from) ", after midnight" else ""
+    val at = if (from == day) time.replaceFirstChar { it.uppercase() } else "${from.format(DateTimeFormatter.ofPattern("EEE d MMM"))}, $time"
     if (a.kind == Kind.EARLY) EntryRow("Medicine before any pain", "$at. If pain followed, change it.", "Change", onClick)
     else EntryRow("Headache", at + (a.severity?.let { ", $it out of 10" } ?: "") + if (a.endAt == null) ". No end logged." else "", "Change", onClick)
 }

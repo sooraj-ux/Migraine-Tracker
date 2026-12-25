@@ -7,8 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,7 +43,8 @@ private fun Places(vm: LogViewModel, place: String, go: (String) -> Unit) {
     val saved by vm.log.collectAsStateWithLifecycle()
     val log = saved
     var news by remember { mutableStateOf<String?>(null) }      // a short "Check-in saved" at the bottom
-    val home = { what: String? -> news = what; go(tab) }
+    var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val home = { what: String? -> news = what; undo = null; go(tab) }
     val kept = rememberSaveableStateHolder()     // remembers the chosen day while a form is open
     BackHandler(place != "today") { if (place == tab) tab = "today"; go(tab) }
 
@@ -56,7 +59,14 @@ private fun Places(vm: LogViewModel, place: String, go: (String) -> Unit) {
             "attack" -> AttackScreen(vm, log.attacks.find { it.uid == which }, vm.today(), home)
             else -> {
                 val bar = remember { SnackbarHostState() }
-                LaunchedEffect(news) { news?.let { bar.showSnackbar(it); news = null } }
+                LaunchedEffect(news) {
+                    val text = news ?: return@LaunchedEffect
+                    val back = undo
+                    val tapped = if (back == null) bar.showSnackbar(text)
+                        else bar.showSnackbar(text, "Undo", duration = SnackbarDuration.Long)
+                    if (tapped == SnackbarResult.ActionPerformed) back?.invoke()
+                    news = null
+                }
                 Scaffold(snackbarHost = { SnackbarHost(bar) }, bottomBar = {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                         for ((key, label) in listOf("today" to "Today", "history" to "History", "settings" to "Settings"))
@@ -68,7 +78,7 @@ private fun Places(vm: LogViewModel, place: String, go: (String) -> Unit) {
                         when (tab) {
                             "history" -> HistoryScreen(vm, log, inner, go)
                             "settings" -> SettingsScreen(vm, inner)
-                            else -> TodayScreen(vm, log, inner, goTab = { tab = it; go(it) }, tell = { news = it }, open = go)
+                            else -> TodayScreen(vm, log, inner, goTab = { tab = it; go(it) }, tell = { text, back -> undo = back; news = text }, open = go)
                         }
                     }
                 }

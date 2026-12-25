@@ -49,6 +49,11 @@ class LogViewModel(
     fun saveFine(day: LocalDate) = save {
         dao.add(CheckIn(day = "$day", enteredAt = now(), zone = zone.id, quick = true, headache = false, symptoms = ""))
     }
+    /** Takes a check-in back. The old rows stay in the export; the day shows as not logged. */
+    fun removeCheckIn(day: LocalDate) = save {
+        dao.checkIns().first().lastOrNull { it.day == "$day" }?.let {
+            dao.add(it.copy(id = 0, enteredAt = now(), zone = zone.id, deleted = true)) }
+    }
     fun save(x: CheckIn) = save { dao.add(x.copy(id = 0, enteredAt = now(), zone = zone.id)) }
     fun save(x: Sleep) = save { dao.add(x.copy(id = 0, enteredAt = now(), zone = zone.id)) }
     fun save(x: Attack) = save { dao.add(x.copy(id = 0, enteredAt = now(), zone = zone.id)) }

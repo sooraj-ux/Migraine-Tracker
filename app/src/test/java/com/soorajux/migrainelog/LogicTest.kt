@@ -118,4 +118,11 @@ class LogicTest {
         assertEquals(0, log.stillOpen(Sample.at("2026-12-26T09:00:00"), zone).size)
         assertEquals(0, Sample.log.stillOpen(Sample.at("2026-12-23T09:00:00"), zone).size)   // it ended
     }
+
+    @Test fun anAttackAfterMidnightIsShownUnderTheEveningBefore() {
+        val a = Sample.attacks[0].copy(uid = "night", startAt = Sample.at("2026-12-27T01:30:00"), endAt = null)
+        val log = newestVersions(emptyList(), emptyList(), listOf(a), emptyList())
+        assertEquals(DayStatus.HEADACHE, log.status(day(26), zone))
+        assertEquals(DayStatus.NOT_LOGGED, log.status(day(27), zone))
+    }
 }

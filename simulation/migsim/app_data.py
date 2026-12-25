@@ -11,7 +11,10 @@ Rules applied here (design doc C-2 and C-3):
 * Of all versions of a check-in, only the newest one entered BEFORE the cutoff and
   before any attack that began after day t counts. Later versions cannot be used for
   prediction; symptoms added late go to ``symptoms_retro_obs``.
-* No check-in means missing (NaN), never "no headache".
+* No check-in, or one that was removed, means missing (NaN), never "no headache".
+* An attack keeps its real date: one at 01:30 on the 26th is an onset on the 26th, which
+  the check-in of the 25th could have predicted. The app shows it under the 25th.
+* ``start_known`` 0 means only the day of an attack is known; its time reads 04:00.
 
 Not in the export yet: weather. ``pressure_drop`` is 0 and must not be interpreted.
 """
@@ -35,6 +38,9 @@ def _tables(source):
         with zipfile.ZipFile(source) as z:
             raw = {f: z.read(f"{f}.csv").decode("utf-8") for f in FILES}
     out = {f: pd.read_csv(io.StringIO(t), dtype=str) for f, t in raw.items()}
+    for f, c, value in [("checkins", "same_attack", np.nan), ("checkins", "deleted", "0"), ("attacks", "start_known", "1")]:
+        if c not in out[f]:          # exports made before app version 0.3.0
+            out[f][c] = value
     for t in out.values():
         for c in ("entered_at", "start", "end"):
             if c in t:       # local wall-clock time as the phone showed it
@@ -71,6 +77,7 @@ def read_export(source, user=0) -> pd.DataFrame:
         cutoff = min([d + CUTOFF, *later])
         intime = c[c["entered_at"] < cutoff].sort_values("entered_at").tail(1)
         late = c[c["entered_at"] >= cutoff].sort_values("entered_at").tail(1)
+        intime, late = intime[intime["deleted"] == "0"], late[late["deleted"] == "0"]
         r = dict(user=user, date=d, checkin=int(len(intime) > 0))
         one = intime.iloc[0] if len(intime) else pd.Series(dtype=object)
         for name, col in [("stress_obs", "stress"), ("alcohol_drinks", "alcohol"), ("caffeine", "caffeine")]:
@@ -92,7 +99,12 @@ def read_export(source, user=0) -> pd.DataFrame:
         # "Yes, a headache" in a check-in also counts, unless it is just a further day of
         # an attack that is already in the attack log.
         going_on = ((att["start"].dt.normalize() < d) & (att["end"] >= d)).any()
-        said_yes = len(c) > 0 and c.sort_values("entered_at").iloc[-1]["headache"] == "1"
+        # An attack logged between midnight and 4 am is what that evening's "yes" was about.
+        tonight = (att["start"] >= d + pd.Timedelta(days=1)) & (att["start"] < d + CUTOFF) & (att["kind"] == "headache")
+        last = c.sort_values("entered_at", kind="stable").tail(1)
+        said_yes = bool(((last["headache"] == "1") & (last["deleted"] == "0") & (last["same_attack"] != "1")).any())
+        if len(last) and tonight.any():
+            said_yes = said_yes and last["entered_at"].iloc[0] < att.loc[tonight, "start"].min()
         r["headache_logged"] = int((a["kind"] == "headache").any() or (said_yes and not going_on))
         r["aborted_logged"] = int(len(a) > 0 and not r["headache_logged"])   # prodrome-only treatment
         r["pain_started_logged"] = int((a["pain_started"] == "1").any())

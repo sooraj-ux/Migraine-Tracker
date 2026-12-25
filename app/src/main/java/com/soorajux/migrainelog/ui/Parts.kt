@@ -68,6 +68,7 @@ import java.time.format.DateTimeFormatter
 /* Small building blocks shared by the screens. */
 
 private val LONG_DAY = DateTimeFormatter.ofPattern("EEEE d MMMM")
+val SHORT_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM")
 fun LocalDate.pretty(): String = format(LONG_DAY)
 
 @Composable

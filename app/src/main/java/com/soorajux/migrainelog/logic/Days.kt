@@ -21,6 +21,12 @@ fun checkInDay(now: Long, zone: ZoneId): LocalDate {
 
 fun dateOf(time: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
 
+/**
+ * The day an attack is shown under. One that starts at 1:30 am belongs to the evening
+ * before, like the check-in. Its real time is what gets stored and exported.
+ */
+fun Attack.day(zone: ZoneId): LocalDate = checkInDay(startAt, zone)
+
 /** The newest version of everything, ready for the screens. */
 data class Log(
     val checkIns: Map<LocalDate, CheckIn> = emptyMap(),
@@ -31,7 +37,7 @@ data class Log(
 
 fun newestVersions(c: List<CheckIn>, s: List<Sleep>, a: List<Attack>, p: List<Period>) = Log(
     // Lists arrive oldest first and a later key replaces an earlier one, like dict() in Python.
-    checkIns = c.associateBy { LocalDate.parse(it.day) },
+    checkIns = c.associateBy { LocalDate.parse(it.day) }.filterValues { !it.deleted },
     sleep = s.associateBy { LocalDate.parse(it.day) },
     attacks = a.associateBy { it.uid }.values.filter { !it.deleted }.sortedByDescending { it.startAt },
     periods = p.associateBy { it.day }.values.filter { !it.deleted }.map { LocalDate.parse(it.day) }.toSet(),
@@ -40,8 +46,8 @@ fun newestVersions(c: List<CheckIn>, s: List<Sleep>, a: List<Attack>, p: List<Pe
 enum class DayStatus { HEADACHE, TREATED_EARLY, CLEAR, NOT_LOGGED }
 
 private fun Attack.covers(day: LocalDate, zone: ZoneId): Boolean {
-    val first = dateOf(startAt, zone)
-    val last = endAt?.let { dateOf(it, zone) } ?: first
+    val first = day(zone)
+    val last = endAt?.let { checkInDay(it, zone) } ?: first
     return day in first..last
 }
 
@@ -49,7 +55,7 @@ fun Log.attacksOn(day: LocalDate, zone: ZoneId) = attacks.filter { it.covers(day
 
 /** Headaches from the last 3 days with no end time yet. Today asks about them, so they aren't forgotten. */
 fun Log.stillOpen(now: Long, zone: ZoneId) = attacks.filter {
-    it.kind == Kind.HEADACHE && it.endAt == null && dateOf(it.startAt, zone) >= dateOf(now, zone).minusDays(3)
+    it.kind == Kind.HEADACHE && it.endAt == null && it.day(zone) >= checkInDay(now, zone).minusDays(3)
 }
 
 /** A day with nothing entered is NOT_LOGGED. It is never assumed to be headache-free. */
@@ -68,7 +74,7 @@ data class Counts(val days: Int, val logged: Int, val headache: Int, val medicin
 fun Log.counts(from: LocalDate, to: LocalDate, zone: ZoneId): Counts {
     val days = generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.toList()
     val status = days.map { status(it, zone) }
-    val medicineDays = attacks.filter { it.medicine }.map { dateOf(it.startAt, zone) }.toSet()
+    val medicineDays = attacks.filter { it.medicine }.map { it.day(zone) }.toSet()
     return Counts(
         days = days.size,
         logged = status.count { it != DayStatus.NOT_LOGGED },
