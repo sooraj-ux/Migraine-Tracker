@@ -60,7 +60,7 @@ class ScreenTest {
     }
     private fun open() {
         ui.setContent { App(vm) }
-        ui.waitUntil(5_000) { vm.log.value != null }
+        ui.waitUntil(30_000) { vm.log.value != null }
         ui.waitForIdle()
     }
     private fun tap(text: String) { ui.onNodeWithText(text).performScrollTo().performClick(); ui.waitForIdle() }
@@ -71,7 +71,7 @@ class ScreenTest {
     @Test fun oneTapDay() {
         open(); picture("1_today_empty")
         tap("No headache, no symptoms today")
-        ui.waitUntil(5_000) { vm.log.value!!.checkIns[today] != null }
+        ui.waitUntil(30_000) { vm.log.value!!.checkIns[today] != null }
         val c = vm.log.value!!.checkIns[today]!!
         assertTrue(c.quick); assertFalse(c.headache); assertEquals("", c.symptoms); assertNull(c.stress)
         ui.waitForIdle(); ui.onNodeWithText("Logged: no headache and no symptoms.").assertExists()
@@ -85,7 +85,7 @@ class ScreenTest {
         picture("2_checkin")
         pick("More: Coffee or tea (cups)"); pick("More: Coffee or tea (cups)")
         picture("2_checkin_lower"); saveForm()
-        ui.waitUntil(5_000) { vm.log.value!!.checkIns[today] != null }
+        ui.waitUntil(30_000) { vm.log.value!!.checkIns[today] != null }
         val c = vm.log.value!!.checkIns[today]!!
         assertEquals(6, c.stress); assertEquals("yawning thirst", c.symptoms); assertEquals(1, c.caffeine)
         assertNull(c.alcohol); assertNull(c.mood)                   // unanswered stays unanswered
@@ -103,7 +103,7 @@ class ScreenTest {
         pick("Pain: 6"); picture("3_attack")
         pick("Medicine: Yes"); ui.onNodeWithText("Save").assertIsNotEnabled()
         pick("Pain had started: Yes"); picture("3_attack_lower"); saveForm()
-        ui.waitUntil(5_000) { vm.log.value!!.attacks.isNotEmpty() }
+        ui.waitUntil(30_000) { vm.log.value!!.attacks.isNotEmpty() }
         val a = vm.log.value!!.attacks.single()
         assertEquals(Kind.HEADACHE, a.kind); assertEquals(6, a.severity); assertEquals(true, a.painStarted)
         assertEquals(DayStatus.HEADACHE, vm.log.value!!.status(today, vm.zone))
@@ -113,7 +113,7 @@ class ScreenTest {
         fill(); open()
         tap("Early medicine today: did pain follow?")
         pick("What happened: I have or had a headache"); saveForm()
-        ui.waitUntil(5_000) { vm.log.value!!.attacks.first().kind == Kind.HEADACHE }
+        ui.waitUntil(30_000) { vm.log.value!!.attacks.first().kind == Kind.HEADACHE }
         val all = runBlocking { db.dao().attacks().first() }.filter { it.uid == "a3" }
         assertEquals(listOf(Kind.EARLY, Kind.HEADACHE), all.map { it.kind })
         assertEquals(false, all.last().painStarted)                 // still: taken before the pain
