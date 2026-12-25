@@ -34,7 +34,7 @@ That is why the first release only keeps a diary and shows no risk score.
 ## What is in here
 | Folder | What |
 |---|---|
-| [`app/`](app) | Android app (Kotlin, Jetpack Compose) |
+| [`app/`](app) | Android app (Kotlin, Jetpack Compose); [why it looks the way it does](app/DESIGN.md) |
 | [`simulation/`](simulation) | Python simulations: [stage 2](simulation/README.md), [stage 3](simulation/STAGE3.md), and the reader for the app's export |
 | [`docs/design.md`](docs/design.md) | the science, the model and the safety rules |
 

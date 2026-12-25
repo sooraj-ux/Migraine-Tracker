@@ -18,7 +18,7 @@ That key is not secret: a public release needs its own private key.
 | `logic/Days.kt` | plain functions about days: status, counts, newest version |
 | `logic/Export.kt` | writes the zip of CSV files |
 | `reminder/Reminder.kt` | the silent evening nudge |
-| `ui/` | one file per screen; `LogViewModel.kt` connects screens to the database |
+| `ui/` | one file per screen; `LogViewModel.kt` connects screens to the database. Look and wording: [`DESIGN.md`](DESIGN.md) |
 
 ## Three rules the code protects
 1. **Rows are only added.** A change adds a new version with its own entry time, so the
